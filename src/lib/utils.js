@@ -205,7 +205,7 @@ export function wmsProblemUrl(toteId, now = new Date()) {
     sourceType:  '',
     stowType:    'RECEIVING',
     cartBarcode: toteId ?? '',
-    status:      'REPORTED',
+    status:      '',
     problemType: '',
     end:         localDateKey(now),
     start:       localDateKey(start),
