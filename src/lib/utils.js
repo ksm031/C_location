@@ -191,3 +191,24 @@ export function extractLocationCodes(text) {
   }
   return out;
 }
+
+/**
+ * WMS 진열 문제 조회 URL (토트 기준, 오늘부터 7일 전까지)
+ *   inbound.coupang.com 의 '진열 문제' 목록 조회 주소를 그대로 따른다.
+ *   사내망에서만 열린다.
+ */
+export function wmsProblemUrl(toteId, now = new Date()) {
+  const start = new Date(now);
+  start.setDate(start.getDate() - 7);
+  const q = new URLSearchParams({
+    page:        '0',
+    sourceType:  '',
+    stowType:    'RECEIVING',
+    cartBarcode: toteId ?? '',
+    status:      'REPORTED',
+    problemType: '',
+    end:         localDateKey(now),
+    start:       localDateKey(start),
+  });
+  return `https://inbound.coupang.com/stowing/problem/paging?${q}`;
+}

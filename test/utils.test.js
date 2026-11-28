@@ -116,3 +116,15 @@ test('extractLocationCodes 는 로케이션 코드만 뽑는다', () => {
   ]);
   assert.deepEqual(extractLocationCodes(''), []);
 });
+
+/* ── WMS 조회 링크 ── */
+import { wmsProblemUrl } from '../src/lib/utils.js';
+
+test('wmsProblemUrl 은 토트와 최근 7일 기간을 넣는다', () => {
+  const url = wmsProblemUrl('66-RCRT60-42-242', new Date(2026, 10, 28, 20, 20));
+  assert.equal(url,
+    'https://inbound.coupang.com/stowing/problem/paging?page=0&sourceType=&stowType=RECEIVING'
+    + '&cartBarcode=66-RCRT60-42-242&status=REPORTED&problemType=&end=2026-11-28&start=2026-11-21');
+  // 월이 바뀌는 경우
+  assert.match(wmsProblemUrl('T', new Date(2026, 11, 3)), /end=2026-12-03&start=2026-11-26$/);
+});

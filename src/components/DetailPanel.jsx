@@ -3,7 +3,7 @@ import LocationAccordion from './LocationAccordion';
 import SystemItemsPanel from './SystemItemsPanel';
 import ToteMemoModal from './ToteMemoModal';
 import { getImgs } from '../lib/imageUtils';
-import { cardDate, REASON_STYLE, compareLocation, checkOutcome, OUTCOME_STYLE, memoKeyOf } from '../lib/utils';
+import { cardDate, REASON_STYLE, compareLocation, checkOutcome, OUTCOME_STYLE, memoKeyOf, wmsProblemUrl } from '../lib/utils';
 
 export default function DetailPanel({ analysis, checks, onCheck, onUncheck, stars = {}, onStarToggle, user, onBack, memo, onMemoSave, onMemoDelete }) {
   const [sortBy, setSortBy]       = useState('location'); // 'location' | 'time'
@@ -149,8 +149,21 @@ export default function DetailPanel({ analysis, checks, onCheck, onUncheck, star
       {/* 상단 정보 헤더 */}
       <div className="bg-white border-b border-slate-200 px-3 md:px-6 py-2 md:py-3 flex-shrink-0">
         {/* 행 1: 토트번호 (데스크탑만) */}
-        <div className="hidden md:block font-mono text-xl font-bold text-slate-800 truncate">
-          {title}
+        <div className="hidden md:flex items-center gap-2 min-w-0">
+          <span className="font-mono text-xl font-bold text-slate-800 truncate">{title}</span>
+          {/* WMS 조회 — 사내 PC 전용 (모바일 행에는 두지 않는다) */}
+          {a.tote_id && (
+            <a
+              href={wmsProblemUrl(a.tote_id)}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="WMS 진열 문제 조회 (최근 7일)"
+              className="flex-shrink-0 px-2 py-0.5 text-xs font-medium text-slate-600 bg-slate-50
+                         hover:bg-slate-100 border border-slate-200 rounded-md transition-colors"
+            >
+              WMS조회↗
+            </a>
+          )}
         </div>
 
         {/* 행 2: 유형(pill) + 진행 상태(텍스트) + 경고(pill) */}
