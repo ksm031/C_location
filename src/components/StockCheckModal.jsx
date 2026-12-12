@@ -30,7 +30,7 @@ export default function StockCheckModal({ user, onClose, onSaved }) {
   const nameRef = useRef(null);
   const locRef  = useRef(null);
 
-  const cleanBarcode = barcode.replace(/\s/g, '');
+  const cleanBarcode = barcode.trim();   // 바코드 안의 공백은 유효 (예: 'CDJ-DS- LS007-M')
   const locations    = useMemo(() => extractLocationCodes(locText), [locText]);
   const qtyNum       = qty === '' ? null : parseInt(qty, 10);
   const qtyInvalid   = qty !== '' && (!Number.isFinite(qtyNum) || qtyNum < 0);

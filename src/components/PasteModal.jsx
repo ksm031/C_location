@@ -167,11 +167,11 @@ export default function PasteModal({ user, existingReportIds = [], initialText =
   /* 이미 등록된 보고번호 (즉시 판정용) */
   const existingIdSet = useMemo(() => new Set(existingReportIds), [existingReportIds]);
 
-  /* 수기 입력 바코드: 쉼표 구분, 공백 무시 */
+  /* 수기 입력 바코드: 쉼표 구분, 앞뒤 공백만 제거 */
   const manualBarcodes = useMemo(() => {
     return manualInput
       .split(',')
-      .map(b => b.replace(/\s/g, ''))
+      .map(b => b.trim())   // 바코드 안의 공백은 유효 (예: 'CDJ-DS- LS007-M')
       .filter(b => b.length > 0);
   }, [manualInput]);
 

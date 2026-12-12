@@ -25,7 +25,7 @@ const REPORT_ROW = /^(\d{2}-\d{8}-\d{5})\t(.+?)\t(.+?)\t(.+?)\t(.+?)\t(.+?)\t(.+
  * 예: 132016001\t샴푸캡...\tR203666100001\t임병만\t2026-02-27 22:15:15\t66-42C4-49-502\t1
  * 필드: sku_id, product_name, barcode, worker, display_at, location_code, display_qty
  */
-const DISPLAY_ROW = /^(\d+)\t(.+?)\t(\S+)\t(.+?)\t(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\t([\w-]+)\t(\d+)\s*$/;
+const DISPLAY_ROW = /^(\d+)\t([^\t]+)\t([^\t]+)\t([^\t]+)\t(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\t([\w-]+)\t(\d+)\s*$/;
 
 /**
  * 진열 내역 연속 행 패턴 (같은 SKU, 다른 로케이션 - SKU/상품명/바코드 없이 이어짐)
@@ -40,14 +40,14 @@ const DISPLAY_CONT_ROW = /^(.+?)\t(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\t([\w-]+
  * 바코드 뒤에 '출력' 버튼 텍스트가 붙을 수 있어 [^\t]* 로 흡수
  * 필드: sku_id, product_name, barcode, sys_qty (이후 입력 칸은 가변)
  */
-const TOTE_REM_ROW = /^(\d+)\t([^\t]+)\t(\S+)[^\t]*\t(\d+)/;
+const TOTE_REM_ROW = /^(\d+)\t([^\t]+)\t([^\t]+?)(?:\s*출력)?\t(\d+)/;
 
 /**
  * 오버리지 등록 항목 행 패턴
  * 예: 176984690\tIFNA...\tS0035759030971\t1\t2026-02-28 18:46:56\t김승민
  * 필드: sku_id, product_name, barcode, qty, registered_at, registered_by
  */
-const OVERAGE_ITEM_ROW = /^(\d+)\t(.+?)\t(\S+)\t(\d+)\t(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\t(.+?)\s*$/;
+const OVERAGE_ITEM_ROW = /^(\d+)\t([^\t]+)\t([^\t]+)\t(\d+)\t(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\t(.+?)\s*$/;
 
 /**
  * 입고 토트 상세 헤더 행 패턴
@@ -69,7 +69,7 @@ const TOTE_DISP_ROW = /^(PICKING|BUFFER|SHELF|FLOOR)\t([\w-]+)\t(\d+)\t([^\t]+)\
  * 예: IBC0130853417	125929360	69652250	188089362	S0037085600721	뽀로로 배변 팬티 2P / 2개 핑크 S(12M)	1	-	-
  * 필드: ibc_barcode, ext_order, ext_sku_id, sku_id, barcode, product_name, qty
  */
-const TOTE_STOCK_ROW = /^(IBC\w+)\t(\w+)\t(\w+)\t(\d+)\t(\S+)\t([^\t]+)\t(\d+)/;
+const TOTE_STOCK_ROW = /^(IBC\w+)\t(\w+)\t(\w+)\t(\d+)\t([^\t]+)\t([^\t]+)\t(\d+)/;
 
 /**
  * 오류보고 > '토트 내역' 행 패턴 (입고된 전체 상품 목록)
@@ -77,10 +77,17 @@ const TOTE_STOCK_ROW = /^(IBC\w+)\t(\w+)\t(\w+)\t(\d+)\t(\S+)\t([^\t]+)\t(\d+)/;
  * 필드: sku_id, product_name, barcode, ext_po, unload_no, tote_qty, inbound_worker, inbound_at
  */
 const TOTE_INBOUND_ROW =
-  /^(\d+)\t([^\t]+)\t(\S+)\t([^\t]*)\t([^\t]*)\t(\d+)\t([^\t]+)\t(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})/;
+  /^(\d+)\t([^\t]+)\t([^\t]+)\t([^\t]*)\t([^\t]*)\t(\d+)\t([^\t]+)\t(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})/;
 
 /** 오류보고 > '토트 내역' 최소 패턴 (열 구성이 달라도 바코드는 확보) */
-const TOTE_INBOUND_MIN_ROW = /^(\d+)\t([^\t]+)\t(\S+)\t/;
+const TOTE_INBOUND_MIN_ROW = /^(\d+)\t([^\t]+)\t([^\t]+)\t/;
+
+/**
+ * 오류보고 > '토트 내역' 연속 행 (같은 SKU 의 추가 입고 — SKU/상품명/바코드 없이 이어짐)
+ * 예: 149502463	158908564	2	최정민	2026-12-12 01:55:29
+ * 최소 패턴에 걸리면 하차번호가 상품명·수량이 바코드로 잘못 들어가므로 먼저 걸러낸다.
+ */
+const TOTE_INBOUND_CONT_ROW = /^[^\t]*\t[^\t]*\t\d+\t[^\t]+\t\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\s*$/;
 
 
 /** 배열에서 가장 많이 등장한 값 (없으면 null) */
@@ -159,6 +166,7 @@ function parseSectionLines(lines) {
     // ③ 토트 내역 섹션 처리 (입고된 전체 상품 목록 → 바코드 매칭 + 입고자)
     if (inToteInbound) {
       if (line.startsWith('SKU ID\t') || line === '조회된 데이터가 없습니다.') continue;
+      if (TOTE_INBOUND_CONT_ROW.test(line)) continue;
       const m = TOTE_INBOUND_ROW.exec(line);
       if (m) {
         stockItems.push({ sku_id: m[1], product_name: m[2], barcode: m[3] });

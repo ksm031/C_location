@@ -69,3 +69,26 @@ test('형식이 아닌 텍스트는 오류를 보고한다', () => {
   assert.equal(reports.length, 0);
   assert.ok(errors.length > 0, '오류가 보고되지 않음');
 });
+
+/* ── 바코드에 공백이 들어간 상품 (예: 'CDJ-DS- LS007-M') ── */
+test('공백이 들어간 바코드도 진열 내역·잔여 전산재고가 파싱된다', () => {
+  const r = parseText(fs.readFileSync(path.join(SAMPLES, 'space_barcode.txt'), 'utf8')).reports[0];
+  assert.equal(r.report_id, '66-20261212-00211');
+  assert.deepEqual(
+    r.locations.map(l => `${l.location_code}:${l.items[0].barcode}`),
+    ['66-33G2-87-301:CDJ-DS- LS007-L', '66-33G2-88-301:CDJ-HZ004 XS', '66-33G2-88-302:CDJ-DS- LS007-M'],
+  );
+  // ' 출력' 버튼 텍스트는 떼고 바코드 안 공백은 유지
+  assert.deepEqual(r.tote_remaining_items.map(i => [i.barcode, i.sys_qty]), [['CDJ-DS- LS007-M', 1]]);
+  // 토트 내역의 연속 행(하차번호·수량만 있는 줄)이 상품으로 잘못 들어가지 않는다
+  assert.deepEqual(r.stock_items.map(i => i.barcode), ['CDJ-HZ004 XS', 'CDJ-DS- LS007-M']);
+});
+
+test('토트 내역 연속 행이 가짜 바코드로 들어가지 않는다 (전 샘플)', () => {
+  for (const f of files) {
+    for (const r of parseText(fs.readFileSync(path.join(SAMPLES, f), 'utf8')).reports) {
+      const bad = (r.stock_items ?? []).filter(i => /^\d{1,3}$/.test(i.barcode));
+      assert.equal(bad.length, 0, `${f}: 수량이 바코드로 들어감 ${JSON.stringify(bad[0])}`);
+    }
+  }
+});
