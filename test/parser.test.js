@@ -92,3 +92,10 @@ test('토트 내역 연속 행이 가짜 바코드로 들어가지 않는다 (�
     }
   }
 });
+
+test('공백 바코드 + 진열 연속 행(같은 SKU, 다른 로케이션)', () => {
+  const r = parseText(fs.readFileSync(path.join(SAMPLES, 'space_barcode2.txt'), 'utf8')).reports[0];
+  assert.deepEqual(r.locations.map(l => l.location_code), ['66-33G6-71-401', '66-33G6-72-502', '66-33G6-74-401']);
+  assert.deepEqual(r.locations[2].items.map(i => i.barcode), ['CDJ-HZ001 S']);
+  assert.deepEqual(r.tote_remaining_items.map(i => [i.barcode, i.sys_qty]), [['CDJ-HZ001 S', 3]]);
+});
