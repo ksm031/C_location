@@ -2,6 +2,20 @@
  * 라벨 그리기 (브라우저 캔버스).
  *
  * 영수증처럼 아래로 길어진다:
+ *
+ *   [재고조사]        신고시각 신고자
+ *   토트번호
+ *   ─────────────────────────────
+ *   확인 상품
+ *   상품이름
+ *   바코드
+ *   ▓QR▓  찾아야 하는 개수
+ *   ═════════════════════════════
+ *   로케이션 12곳
+ *   ─────────────────────────────
+ *   32A10 43 501 □
+ *            502 □
+ *
  *   가로 = 헤드 폭 384 dots (48mm, 고정) · 세로 = 내용만큼 (연속 용지)
  *   로케이션은 한 줄로 끊김 없이 내려간다.
  *
@@ -95,7 +109,7 @@ function dashedRule(ctx, y) {
 /** 모듈 굵기: 한 변이 limit dots 를 넘지 않는 선에서 가장 굵게 (min~max dots) */
 const qrDots = (moduleCount, limit, min, max) => Math.max(min, Math.min(max, Math.floor(limit / moduleCount)));
 
-// ── 머리줄: [재고조사] ………… 12.13 07:17 등록자 / 토트번호 ──
+// ── 머리줄: [재고조사] ………… 신고시각 신고자 / 토트번호 / 가로줄 ──
 function paintHeader(ctx, data, y) {
   const mid = y + 18;
   let left = PAD_X;
@@ -120,7 +134,8 @@ function paintHeader(ctx, data, y) {
     ctx.fillText(fitText(ctx, data.toteId, CW), PAD_X, y + 16);
     y += 40;
   }
-  return y;
+  ctx.fillRect(PAD_X, y, CW, 2);   // 머리줄과 상품 사이
+  return y + 12;
 }
 
 /**
@@ -250,11 +265,19 @@ function paint(ctx, data) {
   ctx.textAlign = 'left';
 
   let y = paintHeader(ctx, data, PAD_TOP);
+  if (data.products.length > 0) {
+    ctx.font = font(24);
+    ctx.fillText(data.products.length > 1 ? `확인 상품 ${data.products.length}종` : '확인 상품', PAD_X, y + 14);
+    y += 38;
+  }
   data.products.forEach((p, i) => {
     if (i > 0) { dashedRule(ctx, y + 4); y += 16; }
     y = paintProduct(ctx, p, y);
   });
-  y = paintLocations(ctx, data, y + 6);
+  // 상품과 로케이션 사이: 두 줄 (가장 크게 나뉘는 자리)
+  ctx.fillRect(PAD_X, y + 4, CW, 2);
+  ctx.fillRect(PAD_X, y + 10, CW, 2);
+  y = paintLocations(ctx, data, y + 26);
   return Math.ceil(y + PAD_BOTTOM);
 }
 

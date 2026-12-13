@@ -66,7 +66,8 @@ export function buildLabelData(analysis, checks = {}, { onlyUnchecked = true } =
     uncheckedLocations: unchecked.length,
     onlyUnchecked,
     date: shortDate(a.reported_at ?? a.created_at),
-    by:   a.created_by ?? '',
+    // 신고자: 오류보고의 작업자(상세 화면과 같은 기준). 재고조사처럼 없으면 등록자.
+    by:   a.worker ?? a.created_by ?? '',
   };
 }
 

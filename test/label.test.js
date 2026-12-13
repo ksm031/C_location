@@ -89,6 +89,12 @@ test('buildLabelData: 상품은 바코드 기준 중복 제거, 초과 항목의
   assert.deepEqual(d.products.map(p => [p.barcode, p.qty, p.qtyText]), [['A1', 2, '2개 남음'], ['B2', 5, '5개 부족']]);
 });
 
+test('buildLabelData: 신고자는 오류보고 작업자, 없으면 등록자', () => {
+  assert.equal(buildLabelData({ worker: '영희', created_by: '민수' }).by, '영희');
+  assert.equal(buildLabelData({ worker: null, created_by: '민수' }).by, '민수');
+  assert.equal(buildLabelData({}).by, '');
+});
+
 test('buildLabelData: 빈 값에도 죽지 않는다', () => {
   const d = buildLabelData({}, undefined);
   assert.deepEqual([d.products, d.locations, d.kind, d.date], [[], [], '', '']);
