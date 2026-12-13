@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { inflate } from 'pako';
 import {
-  createBitmap, setDot, getDot, packRgba, rotateCW, appendBlankRows, rowBytesFor,
+  createBitmap, setDot, packRgba, appendBlankRows, rowBytesFor,
 } from '../src/lib/printer/bitmap.js';
 import {
   encodeRaster, buildJob, chunkBytes, readGrant, isDoneReply, decodeBattery,
@@ -23,19 +23,6 @@ test('packRgba: MSB 가 왼쪽, 어두운 불투명 픽셀만 검정', () => {
 
 test('rowBytesFor: 폭이 8의 배수가 아니면 올림', () => {
   assert.deepEqual([383, 384, 385].map(rowBytesFor), [48, 48, 49]);
-});
-
-test('rotateCW: 눕힌 그림의 왼쪽 끝이 0번 행(먼저 인쇄)이 된다', () => {
-  // 가로 4 x 세로 2, (0,0) 과 (3,1) 에 점
-  const flat = createBitmap(4, 2);
-  setDot(flat, 0, 0);
-  setDot(flat, 3, 1);
-  const r = rotateCW(flat);
-  assert.equal(r.widthDots, 2);
-  assert.equal(r.heightDots, 4);
-  assert.equal(getDot(r, 1, 0), true,  '왼쪽 위 → 0번 행의 오른쪽');
-  assert.equal(getDot(r, 0, 3), true,  '오른쪽 아래 → 마지막 행의 왼쪽');
-  assert.equal(r.data.reduce((n, b) => n + b.toString(2).replace(/0/g, '').length, 0), 2);
 });
 
 test('appendBlankRows: 흰 행만 늘어난다', () => {

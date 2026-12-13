@@ -13,7 +13,7 @@ const SETTINGS_KEY = 'ps_print_settings';
  * 뒤 여백 기본값. 인쇄가 끝난 자리(헤드)에서 절취 칼날까지 용지를 더 내보내는 길이.
  * 실물로 맞춰야 하는 값이라 설정에서 바꿀 수 있게 둔다.
  */
-const DEFAULT_SETTINGS = { locationBarcodes: false, density: DEFAULT_DENSITY, feedMm: 12 };
+const DEFAULT_SETTINGS = { locationCodes: false, density: DEFAULT_DENSITY, feedMm: 12 };
 
 function loadSettings() {
   try {
@@ -36,13 +36,13 @@ function explainError(e) {
 
 /**
  * 라벨 인쇄 — 미리보기 + P50 블루투스 인쇄
- *   미리보기는 프린터로 나갈 흑백 그림 그대로다 (용지 길이 방향으로 눕힌 모습).
+ *   미리보기는 프린터로 나갈 흑백 그림 그대로다 (영수증처럼 아래로 길어진다).
  */
 export default function PrintLabelModal({ analysis, checks, onClose }) {
   const [settings, setSettings] = useState(loadSettings);
   const [onlyUnchecked, setOnlyUnchecked] = useState(true);
   const [copies, setCopies]   = useState(1);
-  const [label, setLabel]     = useState(null);    // { bitmap, flat, lengthMm }
+  const [label, setLabel]     = useState(null);    // { bitmap, lengthMm }
   const [phase, setPhase]     = useState('idle');  // idle | connecting | sending | printing
   const [progress, setProgress] = useState(0);
   const [error, setError]     = useState(null);
@@ -69,15 +69,15 @@ export default function PrintLabelModal({ analysis, checks, onClose }) {
   // 미리보기 = 실제로 보낼 비트맵
   useEffect(() => {
     try {
-      const rendered = renderLabel(data, { locationBarcodes: settings.locationBarcodes });
+      const rendered = renderLabel(data, { locationCodes: settings.locationCodes });
       setLabel(rendered);
-      if (canvasRef.current) paintBitmap(canvasRef.current, rendered.flat);
+      if (canvasRef.current) paintBitmap(canvasRef.current, rendered.bitmap);
     } catch (e) {
       console.error('라벨 그리기 오류', e);
       setLabel(null);
       setError('라벨을 그리지 못했습니다');
     }
-  }, [data, settings.locationBarcodes]);
+  }, [data, settings.locationCodes]);
 
   // 창을 닫으면 진행 중인 인쇄를 멈춘다
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -131,7 +131,7 @@ export default function PrintLabelModal({ analysis, checks, onClose }) {
   // 블루투스가 안 되는 브라우저용: 그림으로 내보내 다른 앱에서 인쇄
   const handleSaveImage = async () => {
     if (!label) return;
-    const canvas = paintBitmap(document.createElement('canvas'), label.flat);
+    const canvas = paintBitmap(document.createElement('canvas'), label.bitmap);
     const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
     if (!blob) return;
     const name = `label_${(data.products[0]?.barcode ?? 'stock').replace(/[^\w-]+/g, '_')}.png`;
@@ -167,18 +167,18 @@ export default function PrintLabelModal({ analysis, checks, onClose }) {
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          {/* 미리보기 — 길면 옆으로 민다 */}
+          {/* 미리보기 — 길면 아래로 민다. 폭 240px = 실제(48mm)보다 조금 크게 */}
           <div className="space-y-1.5">
-            <div className="overflow-x-auto rounded-lg border border-slate-200 bg-slate-100 p-3">
+            <div className="max-h-[46vh] overflow-y-auto rounded-lg border border-slate-200 bg-slate-100 p-3">
               <canvas
                 ref={canvasRef}
-                className="block bg-white shadow-sm"
-                style={{ height: 192, width: 'auto', maxWidth: 'none' }}
+                className="block mx-auto bg-white shadow-sm"
+                style={{ width: 240, height: 'auto' }}
               />
             </div>
             <p className="text-xs text-slate-400">
               {label
-                ? `옆으로 밀어 전체 보기 · 폭 48mm × 길이 ${totalMm}mm · 약 ${estSec}초${copies > 1 ? ` × ${copies}장` : ''}`
+                ? `폭 48mm × 길이 ${totalMm}mm (뒤 여백 포함) · 약 ${estSec}초${copies > 1 ? ` × ${copies}장` : ''}`
                 : '미리보기를 만드는 중...'}
             </p>
           </div>
@@ -199,11 +199,11 @@ export default function PrintLabelModal({ analysis, checks, onClose }) {
             <label className="flex items-center gap-2 cursor-pointer">
               <input
                 type="checkbox"
-                checked={settings.locationBarcodes}
-                onChange={e => update({ locationBarcodes: e.target.checked })}
+                checked={settings.locationCodes}
+                onChange={e => update({ locationCodes: e.target.checked })}
                 className="w-4 h-4 accent-emerald-600"
               />
-              로케이션 바코드 포함
+              로케이션 QR 포함
             </label>
             <div className="flex items-center gap-2">
               <span>매수</span>

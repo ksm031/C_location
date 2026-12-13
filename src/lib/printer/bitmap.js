@@ -49,22 +49,6 @@ export function packRgba(rgba, width, height, threshold = 140) {
 }
 
 /**
- * 시계 방향 90° 회전.
- *
- * 라벨은 용지 길이 방향으로 눕혀 그린다 (가로 = 용지 길이, 세로 = 헤드 폭 48mm).
- * 회전하면 눕힌 그림의 왼쪽 끝이 0번 행 = 가장 먼저 인쇄되는 쪽이 된다.
- */
-export function rotateCW(bm) {
-  const out = createBitmap(bm.heightDots, bm.widthDots);
-  for (let y = 0; y < bm.heightDots; y++) {
-    for (let x = 0; x < bm.widthDots; x++) {
-      if (getDot(bm, x, y)) setDot(out, bm.heightDots - 1 - y, x);
-    }
-  }
-  return out;
-}
-
-/**
  * 아래에 빈 행을 덧붙인다.
  * 이 프린터는 이송 명령이 듣지 않아, 용지를 더 내보내려면 흰 행을 인쇄시키는 수밖에 없다.
  */

@@ -1,24 +1,25 @@
 /**
  * 라벨 그리기 (브라우저 캔버스).
  *
- * 라벨은 용지 길이 방향으로 눕혀 그린다:
- *   세로 = 헤드 폭 384 dots (48mm, 고정) · 가로 = 내용에 따라 늘어남 (연속 용지)
+ * 영수증처럼 아래로 길어진다:
+ *   가로 = 헤드 폭 384 dots (48mm, 고정) · 세로 = 내용만큼 (연속 용지)
+ *   로케이션은 한 줄로 끊김 없이 내려간다.
  *
- * 눕히는 이유: 로케이션 코드·영문 바코드는 CODE128 로 48mm 에 가로로 안 들어간다.
- *   66-42C7-62-201 은 막대 2 dots 로도 52mm. 용지 길이 방향이면 길이 제한이 없다.
+ * 바코드는 QR 로 찍는다. CODE128 은 로케이션 코드·영문 상품 바코드가 48mm 에
+ * 가로로 안 들어가서(최소 52mm) 눕히거나 세워야 했는데, QR 은 2cm 안쪽에 들어간다.
  *
- * 한글은 브라우저가 그리므로 프린터 폰트 문제가 없다. 그린 뒤 흑/백으로 가르고(1비트)
- * 90° 돌린 것이 프린터로 나가는 그림이다. 미리보기도 그 1비트 결과를 그대로 보여준다.
+ * 한글은 브라우저가 그리므로 프린터 폰트 문제가 없다. 그린 뒤 흑/백으로 가른(1비트)
+ * 그림이 그대로 프린터로 나가고, 미리보기도 그 그림이다. 0번 행(맨 위)이 먼저 인쇄된다.
  */
-import { HEAD_WIDTH_DOTS, DOTS_PER_MM, packRgba, rotateCW, toRgba } from '../printer/bitmap.js';
-import { code128Modules, MODULE_DOTS, QUIET_MODULES } from './code128.js';
+import { HEAD_WIDTH_DOTS, DOTS_PER_MM, packRgba, toRgba } from '../printer/bitmap.js';
+import { qrMatrix, QR_QUIET_MODULES } from './qr.js';
 import { groupLocations } from './labelData.js';
 
-const H = HEAD_WIDTH_DOTS;
-const PAD_X = 16;         // 라벨 앞뒤 여백
-const PAD_Y = 10;         // 헤드 양 끝 여백 (끝 dot 은 잘 안 찍히는 경우가 있다)
-const SECTION_GAP = 40;   // 구획 사이 (가운데에 점선)
-const MIN_PRODUCT_W = 440;
+const W = HEAD_WIDTH_DOTS;
+const PAD_X = 10;             // 헤드 양 끝 여백 (끝 dot 은 잘 안 찍히는 경우가 있다)
+const CW = W - PAD_X * 2;     // 내용 폭
+const PAD_TOP = 14;
+const PAD_BOTTOM = 14;
 
 const SANS = '"Pretendard","Noto Sans KR","Noto Sans CJK KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif';
 const MONO = 'ui-monospace,"SF Mono","Roboto Mono",Menlo,Consolas,"DejaVu Sans Mono",monospace';
@@ -56,244 +57,215 @@ function fitText(ctx, text, maxWidth) {
   return s + '…';
 }
 
-/** 바코드 막대. x 는 여백(quiet zone)을 뺀 첫 막대 위치 */
-function drawBars(ctx, modules, x, y, height) {
-  ctx.fillStyle = '#000';
-  let run = 0;
-  for (let i = 0; i <= modules.length; i++) {
-    if (modules[i] === '1') { run++; continue; }
-    if (run > 0) ctx.fillRect(x + (i - run) * MODULE_DOTS, y, run * MODULE_DOTS, height);
-    run = 0;
+/** 글자 단위로 폭에 맞춰 끊는다 (바코드 값 — 단어 경계가 없다) */
+function chunkText(ctx, text, maxWidth) {
+  const lines = [];
+  let line = '';
+  for (const ch of String(text)) {
+    if (line && ctx.measureText(line + ch).width > maxWidth) { lines.push(line); line = ''; }
+    line += ch;
   }
+  if (line) lines.push(line);
+  return lines;
 }
 
-function drawCheckbox(ctx, x, yMid, size = 24) {
-  ctx.fillStyle = '#000';
+/** QR 무늬. (x, y) 는 첫 모듈 위치 — 둘레 여백은 호출 쪽이 비워 둔다 */
+function drawQr(ctx, rows, x, y, dots) {
+  rows.forEach((row, r) => {
+    let run = 0;
+    for (let c = 0; c <= row.length; c++) {
+      if (row[c] === '1') { run++; continue; }
+      if (run > 0) ctx.fillRect(x + (c - run) * dots, y + r * dots, run * dots, dots);
+      run = 0;
+    }
+  });
+}
+
+function drawCheckbox(ctx, x, yMid, size = 26) {
   ctx.fillRect(x, yMid - size / 2, size, size);
   ctx.fillStyle = '#fff';
   ctx.fillRect(x + 3, yMid - size / 2 + 3, size - 6, size - 6);
   ctx.fillStyle = '#000';
 }
 
-// ── 상품 구획: 머리줄 · 상품명 · 바코드 · 바코드 글자 · 수량 ──
-function productSection(ctx, data, product, index) {
-  const modules = product?.barcode ? code128Modules(product.barcode) : null;
-  const barsW   = modules ? modules.length * MODULE_DOTS : 0;
-  const quiet   = QUIET_MODULES * MODULE_DOTS;
-  const width   = Math.max(barsW + quiet * 2, MIN_PRODUCT_W);
-
-  const draw = (x0) => {
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = 'left';
-    let y = PAD_Y;
-
-    // 머리줄: [재고조사] 토트번호 ………… 12.13 07:17 등록자
-    const headMid = y + 17;
-    let hx = x0;
-    const badge = index === 0 ? data.kind : `${index + 1}/${data.products.length}`;
-    if (badge) {
-      ctx.font = font(24);
-      const w = Math.ceil(ctx.measureText(badge).width) + 20;
-      ctx.fillStyle = '#000';
-      ctx.fillRect(hx, y, w, 34);
-      ctx.fillStyle = '#fff';
-      ctx.fillText(badge, hx + 10, headMid + 1);
-      ctx.fillStyle = '#000';
-      hx += w + 10;
-    }
-    if (index === 0) {
-      const meta = [data.date, data.by].filter(Boolean).join(' ');
-      ctx.font = font(22, SANS, 500);
-      const metaW = Math.min(ctx.measureText(meta).width, width - (hx - x0));
-      if (data.toteId) {
-        ctx.font = font(24, MONO, 700);
-        ctx.fillText(fitText(ctx, data.toteId, width - (hx - x0) - metaW - 12), hx, headMid + 1);
-      }
-      ctx.font = font(22, SANS, 500);
-      ctx.textAlign = 'right';
-      ctx.fillText(fitText(ctx, meta, width - (hx - x0)), x0 + width, headMid + 1);
-      ctx.textAlign = 'left';
-    }
-    y += 42;
-
-    // 상품명 (최대 2줄)
-    if (product?.name) {
-      ctx.font = font(32);
-      for (const line of wrapText(ctx, product.name, width, 2)) {
-        ctx.fillText(line, x0, y + 19);
-        y += 38;
-      }
-      y += 4;
-    }
-
-    // 맨 아래 줄: 전산 12개 · 실사 ______
-    const qtyMid = H - PAD_Y - 18;
-    ctx.font = font(28);
-    let qx = x0;
-    if (product?.qty != null) {
-      const t = `전산 ${product.qty}개`;
-      ctx.fillText(t, qx, qtyMid);
-      qx += ctx.measureText(t).width + 28;
-    }
-    ctx.fillText('실사', qx, qtyMid);
-    qx += ctx.measureText('실사').width + 10;
-    ctx.fillRect(qx, qtyMid + 13, Math.min(150, x0 + width - qx), 2);
-
-    if (!product?.barcode) return;
-
-    // 바코드 글자: 끝 3자리를 크게 (화면과 같은 규칙 — 끝자리로 대조한다)
-    const textMid = qtyMid - 40;
-    const code = product.barcode;
-    const headTxt = code.slice(0, -3);
-    const tailTxt = code.slice(-3);
-    ctx.font = font(26, MONO, 500);
-    const headW = ctx.measureText(headTxt).width;
-    ctx.font = font(34, MONO, 700);
-    const tailW = ctx.measureText(tailTxt).width;
-    let tx = x0 + Math.max(0, Math.round((width - headW - tailW) / 2));
-    ctx.font = font(26, MONO, 500);
-    ctx.fillText(headTxt, tx, textMid + 2);
-    ctx.font = font(34, MONO, 700);
-    ctx.fillText(tailTxt, tx + headW, textMid);
-
-    // 바코드: 상품명과 글자 사이 남는 높이를 전부 쓴다
-    const top = y + 2;
-    const height = textMid - 22 - top;
-    if (modules && height >= 40) {
-      drawBars(ctx, modules, x0 + Math.round((width - barsW) / 2), top, height);
-    } else if (!modules) {
-      ctx.font = font(22, SANS, 500);
-      ctx.fillText('(바코드로 만들 수 없는 값)', x0, top + 20);
-    }
-  };
-
-  return { width, draw };
+function dashedRule(ctx, y) {
+  for (let x = PAD_X; x < W - PAD_X; x += 12) ctx.fillRect(x, y, 6, 2);
 }
 
-// ── 로케이션 구획 ──
-const LOC_HEAD_H = 40;
+/** 모듈 굵기: 한 변이 limit dots 를 넘지 않는 선에서 가장 굵게 (min~max dots) */
+const qrDots = (moduleCount, limit, min, max) => Math.max(min, Math.min(max, Math.floor(limit / moduleCount)));
+
+// ── 머리줄: [재고조사] ………… 12.13 07:17 등록자 / 토트번호 ──
+function paintHeader(ctx, data, y) {
+  const mid = y + 18;
+  let left = PAD_X;
+  if (data.kind) {
+    ctx.font = font(24);
+    const w = Math.ceil(ctx.measureText(data.kind).width) + 20;
+    ctx.fillRect(PAD_X, y, w, 36);
+    ctx.fillStyle = '#fff';
+    ctx.fillText(data.kind, PAD_X + 10, mid + 1);
+    ctx.fillStyle = '#000';
+    left += w + 10;
+  }
+  const meta = [data.date, data.by].filter(Boolean).join(' ');
+  ctx.font = font(22, SANS, 500);
+  ctx.textAlign = 'right';
+  ctx.fillText(fitText(ctx, meta, W - PAD_X - left), W - PAD_X, mid + 1);
+  ctx.textAlign = 'left';
+  y += 46;
+
+  if (data.toteId) {
+    ctx.font = font(28, MONO, 700);
+    ctx.fillText(fitText(ctx, data.toteId, CW), PAD_X, y + 16);
+    y += 40;
+  }
+  return y;
+}
 
 /**
- * 글자 모드: 앞 단계가 같으면 비우고 바뀐 단계부터만 적는다.
+ * 상품: 상품명, 그 아래 왼쪽에 QR · 오른쪽에 바코드 값과 수량
+ *
+ *   뽀로로 배변 팬티 2P
+ *   ▓▓▓▓▓  8801234567
+ *   ▓▓▓▓▓  890
+ *   ▓▓▓▓▓  전산 12개
+ *   ▓▓▓▓▓  실사 ____
+ */
+function paintProduct(ctx, product, y) {
+  if (product.name) {
+    ctx.font = font(32);
+    for (const line of wrapText(ctx, product.name, CW, 3)) {
+      ctx.fillText(line, PAD_X, y + 20);
+      y += 40;
+    }
+  }
+
+  const rows = qrMatrix(product.barcode);
+  const dots = rows ? qrDots(rows.length, 156, 4, 7) : 0;
+  const size = rows ? rows.length * dots : 0;
+  const quiet = QR_QUIET_MODULES * dots;
+  const top = y + (rows ? Math.max(8, quiet - 8) : 6);   // 상품명 줄의 아래 여백이 이미 8 dots 쯤 있다
+  if (rows) drawQr(ctx, rows, quiet, top, dots);
+
+  // 오른쪽 칸
+  const tx = rows ? quiet + size + quiet : PAD_X;
+  const tw = W - PAD_X - tx;
+  let ty = top;
+
+  // 바코드 값: 끝 3자리를 크게 (화면과 같은 규칙 — 끝자리로 대조한다)
+  const head = product.barcode.slice(0, -3);
+  const tail = product.barcode.slice(-3);
+  ctx.font = font(24, MONO, 500);
+  const headLines = chunkText(ctx, head, tw);
+  headLines.forEach((line) => { ctx.fillText(line, tx, ty + 14); ty += 30; });
+  const lastW = headLines.length > 0 ? ctx.measureText(headLines[headLines.length - 1]).width : 0;
+  ctx.font = font(36, MONO, 700);
+  if (headLines.length > 0 && lastW + ctx.measureText(tail).width <= tw) {
+    ctx.fillText(tail, tx + lastW, ty - 30 + 12);   // 같은 줄에 이어서
+    ty += 8;
+  } else {
+    ctx.fillText(tail, tx, ty + 18);
+    ty += 44;
+  }
+
+  // 전산 12개 / 실사 ______
+  ctx.font = font(28);
+  if (product.qty != null) {
+    ctx.fillText(fitText(ctx, `전산 ${product.qty}개`, tw), tx, ty + 20);
+    ty += 40;
+  }
+  ctx.fillText('실사', tx, ty + 20);
+  const lx = tx + ctx.measureText('실사').width + 10;
+  ctx.fillRect(lx, ty + 34, Math.max(0, W - PAD_X - lx), 2);
+  ty += 44;
+
+  return Math.max(ty, rows ? top + size + quiet : 0) + 4;
+}
+
+/**
+ * 로케이션 목록 — 한 줄로 끊김 없이 내려간다.
+ * 앞 단계가 같으면 비우고 바뀐 단계부터만 적는다. 존이 바뀌는 줄은 한 칸 띄운다.
  *   32A10 43 501 □
  *            502 □
  *         44 301 □
+ * withQr 이면 줄마다 왼쪽에 그 로케이션의 QR 을 붙인다 (줄이 높아진다).
  */
-function locationTextSection(ctx, data) {
-  const rows = groupLocations(data.locations.map(l => l.code));
-  ctx.font = font(30, MONO, 700);
-  const charW = ctx.measureText('0').width;
-
-  // 칸 위치 (글자 수) — 고정폭이라 글자 수로 줄을 맞춘다.
-  // 라인+번호는 붙여 쓴다(42C7 · 42MD11). 라인 글자 수가 달라도 코드 안에 빈칸이 생기지 않게.
-  const len = [0, 0, 0, 0, 0];   // [구역, 라인+번호, -, 베이, 셀]
-  for (const r of rows) {
-    if (!r.parts) continue;
-    const [area, line, num, bay, cell] = r.parts;
-    len[0] = Math.max(len[0], area.length);
-    len[1] = Math.max(len[1], line.length + num.length);
-    len[3] = Math.max(len[3], bay.length);
-    len[4] = Math.max(len[4], cell.length);
-  }
-  const bayAt  = len[0] + len[1] + 1;
-  const cellAt = bayAt + len[3] + 1;
-  const col = [0, len[0], 0, bayAt, cellAt];
-  const colOf = (r, i) => (i === 2 ? len[0] + r.parts[1].length : col[i]);
-  let textW = (cellAt + len[4]) * charW;
-  for (const r of rows) {
-    if (!r.parts) textW = Math.max(textW, ctx.measureText(r.code.replace(/^66-/, '')).width);
-  }
-  const BOX = 24, COL_GAP = 30, ROW_H = 38, ZONE_GAP = 10;
-  const colW = Math.ceil(textW) + 12 + BOX;
-  const bottom = H - PAD_Y;
-
-  // 단 나누기. 새 단의 첫 줄은 앞 단을 안 보고도 읽히도록 전부 적는다.
-  const placed = [];
-  let c = 0;
-  let y = PAD_Y + LOC_HEAD_H;
-  for (const r of rows) {
-    let from = r.from;
-    let gap = placed.length > 0 && from <= 2 ? ZONE_GAP : 0;   // 존이 바뀌면 한 칸 띄운다
-    if (y + gap + ROW_H > bottom) { c++; y = PAD_Y + LOC_HEAD_H; from = 0; gap = 0; }
-    if (y === PAD_Y + LOC_HEAD_H) { from = 0; gap = 0; }
-    y += gap;
-    placed.push({ ...r, from, c, y });
-    y += ROW_H;
-  }
-  const cols = c + 1;
-
-  return locationFrame(ctx, data, cols * colW + (cols - 1) * COL_GAP, (x0) => {
-    for (const r of placed) {
-      const x = x0 + r.c * (colW + COL_GAP);
-      const mid = r.y + ROW_H / 2;
-      ctx.font = font(30, MONO, 700);
-      if (!r.parts) {
-        ctx.fillText(r.code.replace(/^66-/, ''), x, mid);
-      } else {
-        for (let i = r.from; i < r.parts.length; i++) ctx.fillText(r.parts[i], x + colOf(r, i) * charW, mid);
-      }
-      drawCheckbox(ctx, x + colW - BOX, mid, BOX);
-    }
-  });
-}
-
-/** 바코드 모드: 로케이션마다 바코드 + 코드. 한 단에 4개 */
-function locationBarcodeSection(ctx, data) {
-  const rows = groupLocations(data.locations.map(l => l.code)).map(r => ({
-    ...r,
-    modules: code128Modules(r.code),
-    short: r.code.replace(/^66-/, ''),
-  }));
-  const quiet = QUIET_MODULES * MODULE_DOTS;
-  const BAR_H = 44, ROW_H = 80, PER_COL = 4, COL_GAP = 24, BOX = 22;
-  const colW = Math.max(300, ...rows.map(r => (r.modules ? r.modules.length * MODULE_DOTS + quiet * 2 : 0)));
-  const cols = Math.max(1, Math.ceil(rows.length / PER_COL));
-
-  return locationFrame(ctx, data, cols * colW + (cols - 1) * COL_GAP, (x0) => {
-    rows.forEach((r, i) => {
-      const x = x0 + Math.floor(i / PER_COL) * (colW + COL_GAP);
-      const y = PAD_Y + LOC_HEAD_H + (i % PER_COL) * ROW_H;
-      if (r.modules) drawBars(ctx, r.modules, x + quiet, y, BAR_H);
-      // 코드: 앞 줄과 같은 앞부분은 가늘게, 바뀐 부분부터 굵게
-      const mid = y + BAR_H + 17;
-      const from = i % PER_COL === 0 ? 0 : r.from;
-      let tx = x + quiet;
-      const seg = (text, bold) => {
-        ctx.font = font(26, MONO, bold ? 700 : 400);
-        ctx.fillText(text, tx, mid);
-        tx += ctx.measureText(text).width;
-      };
-      if (!r.parts) seg(r.short, true);
-      else {
-        const [area, line, num, bay, cell] = r.parts;
-        const pieces = [area, line, num, `-${bay}`, `-${cell}`];
-        pieces.forEach((p, k) => seg(p, k >= from));
-      }
-      drawCheckbox(ctx, tx + 12, mid, BOX);
-    });
-  });
-}
-
-/** 로케이션 구획 공통: 제목줄 + 본문 */
-function locationFrame(ctx, data, bodyWidth, drawBody) {
+function paintLocations(ctx, data, y, withQr) {
   const title = data.onlyUnchecked && data.totalLocations !== data.uncheckedLocations
     ? `로케이션 미확인 ${data.uncheckedLocations}/${data.totalLocations}`
     : `로케이션 ${data.locations.length}곳`;
   ctx.font = font(24);
-  const titleW = Math.ceil(ctx.measureText(title).width);
-  const empty = data.locations.length === 0;
-  const width = Math.max(titleW, empty ? 0 : bodyWidth);
+  ctx.fillText(title, PAD_X, y + 16);
+  ctx.fillRect(PAD_X, y + 34, CW, 2);
+  y += 46;
 
-  const draw = (x0) => {
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#000';
-    ctx.font = font(24);
-    ctx.fillText(title, x0, PAD_Y + 17);
-    ctx.fillRect(x0, PAD_Y + 34, width, 2);
-    if (!empty) drawBody(x0);
-  };
-  return { width, draw };
+  const rows = groupLocations(data.locations.map(l => l.code)).map(r => ({
+    ...r,
+    qr: withQr ? qrMatrix(r.code) : null,
+  }));
+  const BOX = 26, ZONE_GAP = 12;
+  const QR_DOTS = 3;
+  const qrMax = Math.max(0, ...rows.map(r => (r.qr ? r.qr.length * QR_DOTS : 0)));
+  const qrQuiet = QR_QUIET_MODULES * QR_DOTS;
+  const textX = withQr ? qrQuiet + qrMax + qrQuiet : PAD_X;
+  const textMax = W - PAD_X - BOX - 12 - textX;
+  const rowH = withQr ? qrMax + qrQuiet * 2 : 44;
+
+  // 칸 위치 (글자 수) — 고정폭이라 글자 수로 줄을 맞춘다.
+  // 라인+번호는 붙여 쓴다(42C7 · 42MD11). 라인 글자 수가 달라도 코드 안에 빈칸이 생기지 않게.
+  let areaLen = 0, zoneLen = 0, bayLen = 0, cellLen = 0;
+  for (const r of rows) {
+    if (!r.parts) continue;
+    areaLen = Math.max(areaLen, r.parts[0].length);
+    zoneLen = Math.max(zoneLen, r.parts[1].length + r.parts[2].length);
+    bayLen  = Math.max(bayLen, r.parts[3].length);
+    cellLen = Math.max(cellLen, r.parts[4].length);
+  }
+  const bayAt  = areaLen + zoneLen + 1;
+  const cellAt = bayAt + bayLen + 1;
+  const colOf = (r, i) => [0, areaLen, areaLen + r.parts[1].length, bayAt, cellAt][i];
+
+  // 글자 크기: 34px 에서 시작해 칸에 들어갈 때까지 줄인다 (QR 이 붙으면 자리가 좁다)
+  let px = 34;
+  let charW = 0;
+  for (;;) {
+    ctx.font = font(px, MONO, 700);
+    charW = ctx.measureText('0').width;
+    if ((cellAt + cellLen) * charW <= textMax || px <= 22) break;
+    px -= 2;
+  }
+
+  rows.forEach((r, n) => {
+    if (n > 0 && r.from <= 2 && !withQr) y += ZONE_GAP;
+    if (n > 0 && r.from <= 2 && withQr) { dashedRule(ctx, y - 1); }   // QR 줄은 이미 높아서 점선으로 구분
+    const mid = y + rowH / 2;
+    if (r.qr) drawQr(ctx, r.qr, qrQuiet, Math.round(mid - (r.qr.length * QR_DOTS) / 2), QR_DOTS);
+    ctx.font = font(px, MONO, 700);
+    if (!r.parts) {
+      ctx.fillText(fitText(ctx, r.code.replace(/^66-/, ''), textMax), textX, mid);
+    } else {
+      for (let i = r.from; i < r.parts.length; i++) ctx.fillText(r.parts[i], textX + colOf(r, i) * charW, mid);
+    }
+    drawCheckbox(ctx, W - PAD_X - BOX, mid, BOX);
+    y += rowH;
+  });
+  return y;
+}
+
+/** 라벨 전체를 그리고 끝난 y 를 돌려준다 (높이 재기와 실제 그리기에 같이 쓴다) */
+function paint(ctx, data, { locationCodes = false } = {}) {
+  ctx.fillStyle = '#000';
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+
+  let y = paintHeader(ctx, data, PAD_TOP);
+  data.products.forEach((p, i) => {
+    if (i > 0) { dashedRule(ctx, y + 4); y += 16; }
+    y = paintProduct(ctx, p, y);
+  });
+  y = paintLocations(ctx, data, y + 6, locationCodes);
+  return Math.ceil(y + PAD_BOTTOM);
 }
 
 /**
@@ -301,46 +273,27 @@ function locationFrame(ctx, data, bodyWidth, drawBody) {
  *
  * @param {object} data  buildLabelData() 결과
  * @param {object} opts
- * @param {boolean} opts.locationBarcodes  로케이션마다 바코드를 넣는다 (라벨이 길어진다)
- * @returns {{ bitmap, flat, lengthMm }}
- *   bitmap  프린터로 보낼 1비트 그림 (폭 384 dots, 0번 행이 먼저 인쇄됨)
- *   flat    눕힌 상태의 같은 그림 — 미리보기용
+ * @param {boolean} opts.locationCodes  로케이션마다 QR 을 붙인다 (라벨이 길어진다)
+ * @returns {{ bitmap, lengthMm }}  bitmap = 프린터로 보낼 1비트 그림 (폭 384 dots)
  */
-export function renderLabel(data, { locationBarcodes = false } = {}) {
-  const probe = document.createElement('canvas').getContext('2d');
+export function renderLabel(data, opts = {}) {
+  // 1) 높이 재기: 작은 캔버스에 한 번 그려 본다 (밖으로 나간 부분은 버려진다)
+  const probe = document.createElement('canvas');
+  probe.width = W;
+  probe.height = 8;
+  const height = paint(probe.getContext('2d'), data, opts);
 
-  const products = data.products.length > 0 ? data.products : [null];
-  const sections = products.map((p, i) => productSection(probe, data, p, i));
-  sections.push(locationBarcodes ? locationBarcodeSection(probe, data) : locationTextSection(probe, data));
-
-  const width = Math.ceil(PAD_X * 2 + sections.reduce((n, s) => n + s.width, 0) + SECTION_GAP * (sections.length - 1));
-
+  // 2) 실제 그리기
   const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = H;
+  canvas.width = W;
+  canvas.height = height;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, width, H);
-  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, height);
+  paint(ctx, data, opts);
 
-  let x = PAD_X;
-  sections.forEach((s, i) => {
-    if (i > 0) {
-      // 구획 사이 점선
-      const lx = Math.round(x - SECTION_GAP / 2);
-      for (let y = PAD_Y; y < H - PAD_Y; y += 12) ctx.fillRect(lx, y, 2, 6);
-    }
-    // 구획마다 같은 ctx 로 다시 그린다 (측정용 probe 와 글꼴 설정이 같아야 줄이 맞는다)
-    const real = i < products.length
-      ? productSection(ctx, data, products[i], i)
-      : (locationBarcodes ? locationBarcodeSection(ctx, data) : locationTextSection(ctx, data));
-    real.draw(x);
-    x += s.width + SECTION_GAP;
-  });
-
-  const img = ctx.getImageData(0, 0, width, H);
-  const flat = packRgba(img.data, width, H);
-  return { bitmap: rotateCW(flat), flat, lengthMm: width / DOTS_PER_MM };
+  const bitmap = packRgba(ctx.getImageData(0, 0, W, height).data, W, height);
+  return { bitmap, lengthMm: height / DOTS_PER_MM };
 }
 
 /** 1비트 그림을 캔버스에 그린다 (미리보기 · 이미지 저장) */

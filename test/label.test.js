@@ -1,8 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildLabelData, splitLocation, groupLocations } from '../src/lib/label/labelData.js';
-import { code128Modules, barcodeLengthDots, MODULE_DOTS } from '../src/lib/label/code128.js';
-import { HEAD_WIDTH_DOTS } from '../src/lib/printer/bitmap.js';
+import { qrMatrix } from '../src/lib/label/qr.js';
 
 /* ── 로케이션 단계 표기 ── */
 test('splitLocation: [구역, 라인, 번호, 베이, 셀]', () => {
@@ -95,21 +94,21 @@ test('buildLabelData: 빈 값에도 죽지 않는다', () => {
   assert.deepEqual([d.products, d.locations, d.kind, d.date], [[], [], '', '']);
 });
 
-/* ── 바코드 ── */
-test('code128Modules: 막대 패턴, 인코딩 불가면 null', () => {
-  const m = code128Modules('8801234567890');
-  assert.match(m, /^1[01]+1$/, '검정으로 시작해 검정으로 끝난다');
-  assert.equal(m.length, 123);
-  assert.equal(code128Modules('한글'), null);
-  assert.equal(code128Modules(''), null);
+/* ── QR ── */
+test('qrMatrix: 정사각 무늬, 값이 길수록 큰 판', () => {
+  const small = qrMatrix('8801234567890');
+  assert.equal(small.length, 21);
+  assert.ok(small.every(row => /^[01]{21}$/.test(row)));
+  // 왼쪽 위 위치 찾기 무늬(7x7 테두리)가 있어야 스캐너가 잡는다
+  assert.equal(small[0].slice(0, 7), '1111111');
+  assert.equal(small[1].slice(0, 7), '1000001');
+  assert.equal(qrMatrix('CDJ-DS- LS007-M').length, 25, '공백이 든 영문 바코드');
+  assert.equal(qrMatrix('66-33C11-65-601').length, 25);
 });
 
-test('바코드 길이: 로케이션·영문 바코드는 헤드 폭(48mm)에 가로로 못 넣는다 → 눕혀 인쇄하는 근거', () => {
-  // 막대 2 dots(0.25mm)로 줄여도 384 dots 를 넘는다
-  for (const v of ['66-42C7-62-201', 'CDJ-DS- LS007-M', '66-33C11-65-601']) {
-    assert.ok(barcodeLengthDots(code128Modules(v), 2) > HEAD_WIDTH_DOTS, v);
-  }
-  // 13자리 숫자만 들어간다
-  assert.ok(barcodeLengthDots(code128Modules('8801234567890'), 2) <= HEAD_WIDTH_DOTS);
-  assert.equal(MODULE_DOTS, 3);
+test('qrMatrix: 같은 값은 같은 무늬, 빈 값은 null', () => {
+  assert.deepEqual(qrMatrix('66-42C7-62-201'), qrMatrix('66-42C7-62-201'));
+  assert.notDeepEqual(qrMatrix('66-42C7-62-201'), qrMatrix('66-42C7-62-202'));
+  assert.equal(qrMatrix(''), null);
+  assert.equal(qrMatrix(null), null);
 });
