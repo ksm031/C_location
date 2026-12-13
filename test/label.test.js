@@ -62,7 +62,7 @@ const stock = {
 test('buildLabelData: 재고조사 건', () => {
   const d = buildLabelData(stock, {});
   assert.equal(d.kind, '재고조사');
-  assert.deepEqual(d.products, [{ barcode: '8801234567890', name: '뽀로로 팬티', qty: 12 }]);
+  assert.deepEqual(d.products, [{ barcode: '8801234567890', name: '뽀로로 팬티', qty: 12, qtyText: '12개' }]);
   assert.deepEqual(d.locations.map(l => l.code), ['66-33C11-65-601', '66-42C7-62-101', '66-42C7-62-201'], '동선 순 정렬');
   assert.equal(d.date, '12.13 07:05');
   assert.equal(d.by, '민수');
@@ -86,7 +86,7 @@ test('buildLabelData: 상품은 바코드 기준 중복 제거, 초과 항목의
   });
   assert.equal(d.kind, '초과');
   assert.equal(d.toteId, '66-RCRT60-19-421');
-  assert.deepEqual(d.products.map(p => [p.barcode, p.qty]), [['A1', 2], ['B2', 5]]);
+  assert.deepEqual(d.products.map(p => [p.barcode, p.qty, p.qtyText]), [['A1', 2, '2개 남음'], ['B2', 5, '5개 부족']]);
 });
 
 test('buildLabelData: 빈 값에도 죽지 않는다', () => {

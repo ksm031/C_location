@@ -31,14 +31,24 @@ export function buildLabelData(analysis, checks = {}, { onlyUnchecked = true } =
   // 찾는 상품: 초과 등록 항목 + 토트에 남은 전산재고, 바코드 기준 중복 제거 (상세 화면과 같은 규칙)
   const seen = new Set();
   const products = [];
-  for (const item of [...(a.overage_items ?? []), ...(a.tote_remaining_items ?? [])]) {
+  // 수량은 찾는 사람이 읽는 말로 적는다:
+  //   초과 항목(overage_items)           → 'N개 남음'  (실물이 전산보다 많다)
+  //   토트에 남은 전산재고(누락)          → 'N개 부족'  (전산에는 있는데 실물이 없다)
+  //   재고조사 수기 등록                  → 'N개'      (등록할 때 부족/남음을 받지 않는다)
+  const isStock = a.reason === 'STOCK_CHECK';
+  const sources = [
+    ...(a.overage_items ?? []).map(item => ({ item, qty: item?.qty ?? item?.sys_qty, suffix: ' 남음' })),
+    ...(a.tote_remaining_items ?? []).map(item => ({ item, qty: item?.sys_qty ?? item?.qty, suffix: isStock ? '' : ' 부족' })),
+  ];
+  for (const { item, qty, suffix } of sources) {
     const barcode = String(item?.barcode ?? '').trim();
     if (!barcode || seen.has(barcode)) continue;
     seen.add(barcode);
     products.push({
       barcode,
       name: String(item.product_name ?? '').trim(),
-      qty:  item.sys_qty ?? item.qty ?? null,
+      qty:  qty ?? null,
+      qtyText: qty != null ? `${qty}개${suffix}` : '',
     });
   }
 

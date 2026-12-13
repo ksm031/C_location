@@ -128,8 +128,9 @@ function paintHeader(ctx, data, y) {
  *
  *   뽀로로 배변 팬티 2P
  *   8801234567890
- *   ▓▓▓▓▓  전산 12개
- *   ▓▓▓▓▓  실사 ____
+ *   ▓▓▓▓▓
+ *   ▓▓▓▓▓  2개 부족      (초과 항목이면 '5개 남음', 재고조사는 '12개')
+ *   ▓▓▓▓▓
  */
 function paintProduct(ctx, product, y) {
   if (product.name) {
@@ -162,28 +163,29 @@ function paintProduct(ctx, product, y) {
   const top = y + (rows ? Math.max(8, quiet - 8) : 6);   // 윗줄의 아래 여백이 이미 8 dots 쯤 있다
   if (rows) drawQr(ctx, rows, quiet, top, dots);
 
-  // 오른쪽 칸: 전산 12개 / 실사 ______  (QR 높이 가운데에 맞춘다)
+  // 오른쪽 칸: 수량 한 줄 (QR 높이 가운데에 맞춘다)
   const tx = rows ? quiet + size + quiet : PAD_X;
   const tw = W - PAD_X - tx;
-  const blockH = (product.qty != null ? 44 : 0) + 44;
-  let ty = top + Math.max(0, Math.round((size - blockH) / 2));
-
-  ctx.font = font(28);
-  if (product.qty != null) {
-    ctx.fillText(fitText(ctx, `전산 ${product.qty}개`, tw), tx, ty + 20);
-    ty += 44;
+  let bottom = rows ? top + size + quiet : top;
+  if (product.qtyText) {
+    const text = product.qtyText;
+    let px = 36;
+    for (;;) {
+      ctx.font = font(px);
+      if (ctx.measureText(text).width <= tw || px <= 24) break;
+      px -= 2;
+    }
+    const mid = rows ? top + size / 2 : top + 22;
+    ctx.fillText(fitText(ctx, text, tw), tx, mid + 1);
+    if (!rows) bottom = top + 44;
   }
-  ctx.fillText('실사', tx, ty + 20);
-  const lx = tx + ctx.measureText('실사').width + 10;
-  ctx.fillRect(lx, ty + 34, Math.max(0, W - PAD_X - lx), 2);
-  ty += 44;
 
-  return Math.max(ty, rows ? top + size + quiet : 0) + 4;
+  return bottom + 4;
 }
 
 /**
  * 로케이션 목록 — 한 줄로 끊김 없이 내려간다.
- * 앞 단계가 같으면 비우고 바뀐 단계부터만 적는다. 존이 바뀌는 줄은 한 칸 띄운다.
+ * 앞 단계가 같으면 비우고 바뀐 단계부터만 적는다. 존이 바뀌는 자리에는 점선을 긋는다.
  *   32A10 43 501 □
  *            502 □
  *         44 301 □
@@ -198,7 +200,7 @@ function paintLocations(ctx, data, y) {
   y += 46;
 
   const rows = groupLocations(data.locations.map(l => l.code));
-  const BOX = 26, ZONE_GAP = 12, ROW_H = 44;
+  const BOX = 26, ZONE_GAP = 14, ROW_H = 44;
   const textX = PAD_X;
   const textMax = W - PAD_X - BOX - 12 - textX;
 
@@ -227,7 +229,7 @@ function paintLocations(ctx, data, y) {
   }
 
   rows.forEach((r, n) => {
-    if (n > 0 && r.from <= 2) y += ZONE_GAP;
+    if (n > 0 && r.from <= 2) { dashedRule(ctx, y + ZONE_GAP / 2 - 1); y += ZONE_GAP; }
     const mid = y + ROW_H / 2;
     ctx.font = font(px, MONO, 700);
     if (!r.parts) {
