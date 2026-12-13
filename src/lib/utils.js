@@ -161,6 +161,24 @@ export const REASON_STYLE = {
   },
 };
 
+/**
+ * 재고조사 수량의 뜻. 등록할 때 고른 값이 대상 상품 항목(tote_remaining_items[].qty_kind)에 들어 있다.
+ *   'short' = 부족 (전산보다 실물이 적다) · 'over' = 남음 (실물이 더 많다) · 없으면 구분 없이 등록한 건
+ */
+export const QTY_KIND_LABEL = { short: '부족', over: '남음' };
+
+/** 수량 뒤에 붙일 말: ' 부족' | ' 남음' | '' */
+export function qtyKindSuffix(item) {
+  const label = QTY_KIND_LABEL[item?.qty_kind];
+  return label ? ` ${label}` : '';
+}
+
+/** 재고조사 건의 수량 표기: '3개 부족' | '3개 남음' | '3개' | '' (수량 미지정) */
+export function stockQtyText(a) {
+  if (a?.sys_qty == null) return '';
+  return `${a.sys_qty}개${qtyKindSuffix((a.tote_remaining_items ?? [])[0])}`;
+}
+
 /** 토트 메모 키 — 재고조사는 토트가 없으므로 보고번호로 대신한다 */
 export function memoKeyOf(a) {
   return a?.tote_id ?? a?.report_id ?? null;

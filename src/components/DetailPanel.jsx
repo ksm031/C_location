@@ -3,7 +3,7 @@ import LocationAccordion from './LocationAccordion';
 import SystemItemsPanel from './SystemItemsPanel';
 import ToteMemoModal from './ToteMemoModal';
 import { getImgs } from '../lib/imageUtils';
-import { cardDate, REASON_STYLE, compareLocation, checkOutcome, OUTCOME_STYLE, memoKeyOf, wmsProblemUrl } from '../lib/utils';
+import { cardDate, REASON_STYLE, compareLocation, checkOutcome, OUTCOME_STYLE, memoKeyOf, wmsProblemUrl, stockQtyText } from '../lib/utils';
 
 // 인쇄 코드(블루투스 · 압축)는 버튼을 누를 때만 내려받는다 — 인쇄 안 하는 사람의 첫 로딩을 늘리지 않게
 const PrintLabelModal = lazy(() => import('./PrintLabelModal'));
@@ -91,7 +91,7 @@ export default function DetailPanel({ analysis, checks, onCheck, onUncheck, star
   if (shortageQty > 0) diffParts.push({ text: `누락 ${sum}${shortageQty}개`, cls: 'text-blue-600' });
   if (isStock) {
     diffParts.length = 0;
-    diffParts.push({ text: a.sys_qty != null ? `재고조사 ${a.sys_qty}개` : '재고조사', cls: 'text-emerald-600' });
+    diffParts.push({ text: `재고조사 ${stockQtyText(a)}`.trim(), cls: 'text-emerald-600' });
   } else if (diffParts.length === 0) {
     diffParts.push(a.reason === 'SHORTAGE'
       ? { text: '누락', cls: 'text-blue-600' }

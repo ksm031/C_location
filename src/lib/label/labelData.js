@@ -1,4 +1,4 @@
-import { compareLocation, REASON_STYLE } from '../utils.js';
+import { compareLocation, REASON_STYLE, qtyKindSuffix } from '../utils.js';
 
 const KIND_LABEL = {
   STOCK_CHECK:  '재고조사',
@@ -34,11 +34,11 @@ export function buildLabelData(analysis, checks = {}, { onlyUnchecked = true } =
   // 수량은 찾는 사람이 읽는 말로 적는다:
   //   초과 항목(overage_items)           → 'N개 남음'  (실물이 전산보다 많다)
   //   토트에 남은 전산재고(누락)          → 'N개 부족'  (전산에는 있는데 실물이 없다)
-  //   재고조사 수기 등록                  → 'N개'      (등록할 때 부족/남음을 받지 않는다)
+  //   재고조사 수기 등록                  → 등록할 때 고른 대로 'N개 부족' / 'N개 남음', 안 골랐으면 'N개'
   const isStock = a.reason === 'STOCK_CHECK';
   const sources = [
     ...(a.overage_items ?? []).map(item => ({ item, qty: item?.qty ?? item?.sys_qty, suffix: ' 남음' })),
-    ...(a.tote_remaining_items ?? []).map(item => ({ item, qty: item?.sys_qty ?? item?.qty, suffix: isStock ? '' : ' 부족' })),
+    ...(a.tote_remaining_items ?? []).map(item => ({ item, qty: item?.sys_qty ?? item?.qty, suffix: isStock ? qtyKindSuffix(item) : ' 부족' })),
   ];
   for (const { item, qty, suffix } of sources) {
     const barcode = String(item?.barcode ?? '').trim();

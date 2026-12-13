@@ -128,3 +128,14 @@ test('wmsProblemUrl 은 토트와 최근 7일 기간을 넣는다', () => {
   // 월이 바뀌는 경우
   assert.match(wmsProblemUrl('T', new Date(2026, 11, 3)), /end=2026-12-03&start=2026-11-26$/);
 });
+
+import { stockQtyText } from '../src/lib/utils.js';
+
+test('stockQtyText: 수량과 부족/남음 구분', () => {
+  assert.equal(stockQtyText({ sys_qty: 2, tote_remaining_items: [{ qty_kind: 'short' }] }), '2개 부족');
+  assert.equal(stockQtyText({ sys_qty: 5, tote_remaining_items: [{ qty_kind: 'over' }] }), '5개 남음');
+  assert.equal(stockQtyText({ sys_qty: 4, tote_remaining_items: [{}] }), '4개');
+  assert.equal(stockQtyText({ sys_qty: 0 }), '0개');
+  assert.equal(stockQtyText({ sys_qty: null }), '');
+  assert.equal(stockQtyText(undefined), '');
+});

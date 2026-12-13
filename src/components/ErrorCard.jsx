@@ -1,4 +1,4 @@
-import { cardDate, REASON_STYLE, activeLocations, checkOutcome, OUTCOME_STYLE, compareLocation } from '../lib/utils';
+import { cardDate, REASON_STYLE, activeLocations, checkOutcome, OUTCOME_STYLE, compareLocation, stockQtyText } from '../lib/utils';
 
 /** 66-42C7-62-201 → 42C7-62-201 */
 const shortLoc = (code) => code.replace(/^66-/, '');
@@ -57,7 +57,7 @@ export default function ErrorCard({ analysis, checks, selected, onSelect, onDele
   const sum = uniqueBarcodeCount > 1 ? '총 ' : '';
   const isStock = a.reason === 'STOCK_CHECK';
   const diffLabel = isStock
-    ? (a.sys_qty != null ? `${a.sys_qty}개` : '수량 미지정')
+    ? (stockQtyText(a) || '수량 미지정')
     : a.reason === 'SHORTAGE'
       ? `누락 ${sum}${a.sys_qty}개`
       : `초과 ${sum}${overageQty}개`;

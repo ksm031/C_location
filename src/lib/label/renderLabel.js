@@ -200,7 +200,7 @@ function paintProduct(ctx, product, y) {
 
 /**
  * 로케이션 목록 — 한 줄로 끊김 없이 내려간다.
- * 앞 단계가 같으면 비우고 바뀐 단계부터만 적는다. 존이 바뀌는 자리에는 점선을 긋는다.
+ * 앞 단계가 같으면 비우고 바뀐 단계부터만 적는다. 베이(43 → 44)나 그 앞 단계가 바뀌는 자리에는 점선을 긋는다.
  *   32A10 43 501 □
  *            502 □
  *         44 301 □
@@ -244,7 +244,7 @@ function paintLocations(ctx, data, y) {
   }
 
   rows.forEach((r, n) => {
-    if (n > 0 && r.from <= 2) { dashedRule(ctx, y + ZONE_GAP / 2 - 1); y += ZONE_GAP; }
+    if (n > 0 && r.from <= 3) { dashedRule(ctx, y + ZONE_GAP / 2 - 1); y += ZONE_GAP; }   // 베이까지 같으면(셀만 다르면) 붙여 쓴다
     const mid = y + ROW_H / 2;
     ctx.font = font(px, MONO, 700);
     if (!r.parts) {

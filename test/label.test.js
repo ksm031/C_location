@@ -95,6 +95,17 @@ test('buildLabelData: 신고자는 오류보고 작업자, 없으면 등록자',
   assert.equal(buildLabelData({}).by, '');
 });
 
+test('buildLabelData: 재고조사 수량은 등록할 때 고른 구분을 따른다', () => {
+  const make = (extra) => buildLabelData({
+    reason: 'STOCK_CHECK', sys_qty: 3,
+    tote_remaining_items: [{ barcode: 'A1', product_name: '가', sys_qty: 3, ...extra }],
+  }).products[0].qtyText;
+  assert.equal(make({ qty_kind: 'short' }), '3개 부족');
+  assert.equal(make({ qty_kind: 'over' }), '3개 남음');
+  assert.equal(make({}), '3개');                      // 예전에 등록한 건 · 구분 없이 등록한 건
+  assert.equal(make({ qty_kind: 'weird' }), '3개');
+});
+
 test('buildLabelData: 빈 값에도 죽지 않는다', () => {
   const d = buildLabelData({}, undefined);
   assert.deepEqual([d.products, d.locations, d.kind, d.date], [[], [], '', '']);

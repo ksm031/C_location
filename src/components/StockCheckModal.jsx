@@ -1,7 +1,7 @@
 import { useState, useRef, useMemo, useCallback, useEffect } from 'react';
 import { sb } from '../lib/supabase';
 import { compressImage, saveImg } from '../lib/imageUtils';
-import { extractLocationCodes } from '../lib/utils';
+import { extractLocationCodes, QTY_KIND_LABEL } from '../lib/utils';
 
 /** 재고조사 고유 번호 — 같은 바코드를 여러 번 조사할 수 있어 시각을 붙인다 */
 function stockReportId(barcode, d = new Date()) {
@@ -13,12 +13,13 @@ function stockReportId(barcode, d = new Date()) {
 
 /**
  * 재고조사 등록
- *   바코드 1개 + 수량(선택) + 상품명(선택) + 로케이션(여러 개, 잡다한 텍스트에서 코드만 추출) + 이미지(선택)
+ *   바코드 1개 + 수량(선택, 부족/남음 구분) + 상품명(선택) + 로케이션(여러 개, 잡다한 텍스트에서 코드만 추출) + 이미지(선택)
  *   SKU ID 를 모르므로 상품페이지 링크는 두지 않는다.
  */
 export default function StockCheckModal({ user, onClose, onSaved }) {
   const [barcode, setBarcode]   = useState('');
   const [qty, setQty]           = useState('');
+  const [qtyKind, setQtyKind]   = useState(null);   // 'short' 부족 | 'over' 남음 | null 구분 없음
   const [name, setName]         = useState('');   // 상품명 (선택)
   const [locText, setLocText]   = useState('');
   const [image, setImage]       = useState(null);   // dataUrl
@@ -34,6 +35,7 @@ export default function StockCheckModal({ user, onClose, onSaved }) {
   const locations    = useMemo(() => extractLocationCodes(locText), [locText]);
   const qtyNum       = qty === '' ? null : parseInt(qty, 10);
   const qtyInvalid   = qty !== '' && (!Number.isFinite(qtyNum) || qtyNum < 0);
+  const kind         = qtyNum != null && !qtyInvalid ? qtyKind : null;   // 수량이 없으면 구분도 없다
   const canSave      = cleanBarcode.length > 0 && locations.length > 0 && !qtyInvalid && !saving;
 
   const processFile = useCallback(async (file) => {
@@ -74,7 +76,11 @@ export default function StockCheckModal({ user, onClose, onSaved }) {
       locations:   locations.map(code => ({ location_code: code, items: [], total_qty: 0 })),
       overage_items: [],
       // 찾는 대상 상품 — 상세 화면의 썸네일·전산 품목 패널이 이 배열을 읽는다
-      tote_remaining_items: [{ sku_id: null, product_name: name.trim(), barcode: cleanBarcode, sys_qty: qtyNum }],
+      // qty_kind: 수량이 부족분인지 남는 수량인지 (라벨·카드에 'N개 부족' / 'N개 남음' 으로 찍힌다)
+      tote_remaining_items: [{
+        sku_id: null, product_name: name.trim(), barcode: cleanBarcode, sys_qty: qtyNum,
+        ...(kind ? { qty_kind: kind } : {}),
+      }],
       created_by:  user.nickname,
     };
 
@@ -141,6 +147,28 @@ export default function StockCheckModal({ user, onClose, onSaved }) {
               />
             </div>
           </div>
+
+          {/* 수량 구분 — 수량을 적었을 때만. 다시 누르면 해제 */}
+          {qty !== '' && !qtyInvalid && (
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-slate-500 font-medium flex-shrink-0">
+                {qtyNum}개가 <span className="font-normal text-slate-400">(선택)</span>
+              </span>
+              {Object.entries(QTY_KIND_LABEL).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={qtyKind === value}
+                  onClick={() => setQtyKind(k => (k === value ? null : value))}
+                  className={`flex-1 rounded-xl border px-3 py-2 text-sm font-medium transition-colors ${qtyKind === value
+                    ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
+                    : 'border-slate-200 text-slate-500 hover:bg-slate-50'}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* 상품명 (선택) */}
           <div className="space-y-1.5">
