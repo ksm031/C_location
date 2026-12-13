@@ -84,7 +84,8 @@ test('buildLabelData: 상품은 바코드 기준 중복 제거, 초과 항목의
     tote_remaining_items: [{ barcode: 'B2', product_name: '나', sys_qty: 5 }, { barcode: '', product_name: '빈값' }],
     locations: [],
   });
-  assert.equal(d.kind, '초과');
+  assert.equal(d.kind, '진열오류');
+  assert.equal(buildLabelData({ reason: 'SHORTAGE' }).kind, '진열오류');
   assert.equal(d.toteId, '66-RCRT60-19-421');
   assert.deepEqual(d.products.map(p => [p.barcode, p.qty, p.qtyText]), [['A1', 2, '2개 남음'], ['B2', 5, '5개 부족']]);
 });

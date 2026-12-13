@@ -143,9 +143,8 @@ function paintHeader(ctx, data, y) {
  *
  *   뽀로로 배변 팬티 2P
  *   8801234567890
- *   ▓▓▓▓▓
- *   ▓▓▓▓▓  2개 부족      (초과 항목이면 '5개 남음', 재고조사는 '12개')
- *   ▓▓▓▓▓
+ *   ▓▓▓▓▓  2개
+ *   ▓▓▓▓▓  부족          (초과 항목이면 '5개 / 남음', 구분 없는 재고조사는 '12개' 한 줄)
  */
 function paintProduct(ctx, product, y) {
   if (product.name) {
@@ -178,21 +177,26 @@ function paintProduct(ctx, product, y) {
   const top = y + (rows ? Math.max(8, quiet - 8) : 6);   // 윗줄의 아래 여백이 이미 8 dots 쯤 있다
   if (rows) drawQr(ctx, rows, quiet, top, dots);
 
-  // 오른쪽 칸: 수량 한 줄 (QR 높이 가운데에 맞춘다)
+  // 오른쪽 칸: 수량. '2개 부족' 은 '2개' / '부족' 두 줄로 나눠 적는다 (QR 높이 가운데에 맞춘다)
   const tx = rows ? quiet + size + quiet : PAD_X;
   const tw = W - PAD_X - tx;
   let bottom = rows ? top + size + quiet : top;
   if (product.qtyText) {
-    const text = product.qtyText;
-    let px = 36;
+    const lines = product.qtyText.split(' ').filter(Boolean);
+    let px = 40;
     for (;;) {
       ctx.font = font(px);
-      if (ctx.measureText(text).width <= tw || px <= 24) break;
+      if (lines.every(line => ctx.measureText(line).width <= tw) || px <= 24) break;
       px -= 2;
     }
-    const mid = rows ? top + size / 2 : top + 22;
-    ctx.fillText(fitText(ctx, text, tw), tx, mid + 1);
-    if (!rows) bottom = top + 44;
+    const lineH = px + 12;
+    const blockH = lineH * lines.length;
+    let ty = rows ? top + (size - blockH) / 2 : top + 4;
+    for (const line of lines) {
+      ctx.fillText(fitText(ctx, line, tw), tx, Math.round(ty + lineH / 2) + 1);
+      ty += lineH;
+    }
+    if (!rows) bottom = Math.ceil(ty) + 4;
   }
 
   return bottom + 4;

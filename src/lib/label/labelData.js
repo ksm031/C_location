@@ -1,9 +1,11 @@
 import { compareLocation, REASON_STYLE, qtyKindSuffix } from '../utils.js';
 
+// 오류보고(누락·초과)는 한 토트에 둘이 섞이기도 하므로 딱지는 '진열오류' 하나로 쓰고,
+// 부족인지 남는지는 상품마다 수량 옆에 적는다.
 const KIND_LABEL = {
   STOCK_CHECK:  '재고조사',
-  SHORTAGE:     '누락',
-  OVERAGE:      '초과',
+  SHORTAGE:     '진열오류',
+  OVERAGE:      '진열오류',
   TOTE_INBOUND: '입고토트',
 };
 
