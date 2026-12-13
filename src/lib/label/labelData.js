@@ -1,0 +1,105 @@
+import { compareLocation, REASON_STYLE } from '../utils.js';
+
+const KIND_LABEL = {
+  STOCK_CHECK:  '재고조사',
+  SHORTAGE:     '누락',
+  OVERAGE:      '초과',
+  TOTE_INBOUND: '입고토트',
+};
+
+const p2 = (n) => String(n).padStart(2, '0');
+
+/** "MM.DD HH:mm" (로컬 시각) — 라벨은 좁아서 초는 뺀다 */
+function shortDate(value) {
+  if (!value) return '';
+  const d = new Date(value);
+  if (isNaN(d)) return '';
+  return `${p2(d.getMonth() + 1)}.${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+}
+
+/**
+ * 등록 건 하나 → 라벨에 찍을 내용 (그리기와 분리된 순수 데이터).
+ *
+ * @param {object}  analysis             analyses 행
+ * @param {object}  checks               { [location_code]: { result } }
+ * @param {object}  opts
+ * @param {boolean} opts.onlyUnchecked   아직 확인하지 않은 로케이션만 (기본)
+ */
+export function buildLabelData(analysis, checks = {}, { onlyUnchecked = true } = {}) {
+  const a = analysis ?? {};
+
+  // 찾는 상품: 초과 등록 항목 + 토트에 남은 전산재고, 바코드 기준 중복 제거 (상세 화면과 같은 규칙)
+  const seen = new Set();
+  const products = [];
+  for (const item of [...(a.overage_items ?? []), ...(a.tote_remaining_items ?? [])]) {
+    const barcode = String(item?.barcode ?? '').trim();
+    if (!barcode || seen.has(barcode)) continue;
+    seen.add(barcode);
+    products.push({
+      barcode,
+      name: String(item.product_name ?? '').trim(),
+      qty:  item.sys_qty ?? item.qty ?? null,
+    });
+  }
+
+  const allCodes = [...new Set((a.locations ?? []).map(l => l.location_code).filter(Boolean))]
+    .sort(compareLocation);
+  const unchecked = allCodes.filter(code => !checks?.[code]);
+  const codes = onlyUnchecked ? unchecked : allCodes;
+
+  return {
+    kind:      KIND_LABEL[a.reason] ?? REASON_STYLE[a.reason]?.label ?? '',
+    toteId:    a.tote_id ?? null,
+    products,
+    locations: codes.map(code => ({ code, short: code.replace(/^66-/, '') })),
+    totalLocations:     allCodes.length,
+    uncheckedLocations: unchecked.length,
+    onlyUnchecked,
+    date: shortDate(a.reported_at ?? a.created_at),
+    by:   a.created_by ?? '',
+  };
+}
+
+/**
+ * 로케이션 코드를 단계별로 쪼갠다: [구역, 라인, 번호, 베이, 셀]
+ *   66-32A10-43-501 → ['32', 'A', '10', '43', '501']
+ * 형식이 다르면(수기 입력 등) null.
+ */
+export function splitLocation(code) {
+  const segs = String(code ?? '').replace(/^66-/, '').toUpperCase().split('-');
+  if (segs.length !== 3) return null;
+  const m = /^(\d+)([A-Z]+)(\d+)$/.exec(segs[0]);
+  if (!m) return null;
+  return [m[1], m[2], m[3], segs[1], segs[2]];
+}
+
+/**
+ * 연속된 로케이션에서 앞 단계가 같으면 생략하고, 바뀐 단계부터만 보여주기 위한 계산.
+ *
+ *   32A10 43 501
+ *            502      ← 베이까지 같음: 셀만
+ *         44 301      ← 존 같음: 베이부터
+ *      11 24 505      ← 번호가 바뀜
+ *     B11 55 301      ← 라인이 바뀜
+ *   33C12 33 601      ← 구역이 바뀜: 전부
+ *
+ * 통으로 이어 적으면 존이 바뀌는 순간을 놓치기 쉬워서, 바뀔 때만 앞부분이 나타나게 한다.
+ *
+ * @param {string[]} codes 정렬된 로케이션 코드
+ * @returns {{ code, parts: string[]|null, from: number }[]}
+ *   from = 처음으로 달라진 단계 (0 구역 · 1 라인 · 2 번호 · 3 베이 · 4 셀). 이 단계부터 표시.
+ *   parts 가 null 이면 형식 밖의 코드 — 통째로 표시.
+ */
+export function groupLocations(codes = []) {
+  let prev = null;
+  return codes.map((code) => {
+    const parts = splitLocation(code);
+    if (!parts) { prev = null; return { code, parts: null, from: 0 }; }
+    let from = 0;
+    if (prev) {
+      while (from < parts.length - 1 && parts[from] === prev[from]) from++;
+    }
+    prev = parts;
+    return { code, parts, from };
+  });
+}

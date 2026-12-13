@@ -1,0 +1,275 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { inflate } from 'pako';
+import {
+  createBitmap, setDot, getDot, packRgba, rotateCW, appendBlankRows, rowBytesFor,
+} from '../src/lib/printer/bitmap.js';
+import {
+  encodeRaster, buildJob, chunkBytes, readGrant, isDoneReply, decodeBattery,
+  printDurationMs, CHUNK_SIZE,
+} from '../src/lib/printer/p50Protocol.js';
+import { P50Session, CreditWindow } from '../src/lib/printer/p50Session.js';
+
+const hex = (bytes) => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join(' ');
+
+/* ── 비트맵 ── */
+test('packRgba: MSB 가 왼쪽, 어두운 불투명 픽셀만 검정', () => {
+  // 3x1: 검정 · 흰색 · 투명한 검정
+  const rgba = new Uint8ClampedArray([0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 0]);
+  const bm = packRgba(rgba, 3, 1);
+  assert.equal(bm.rowBytes, 1);
+  assert.equal(bm.data[0], 0b1000_0000);
+});
+
+test('rowBytesFor: 폭이 8의 배수가 아니면 올림', () => {
+  assert.deepEqual([383, 384, 385].map(rowBytesFor), [48, 48, 49]);
+});
+
+test('rotateCW: 눕힌 그림의 왼쪽 끝이 0번 행(먼저 인쇄)이 된다', () => {
+  // 가로 4 x 세로 2, (0,0) 과 (3,1) 에 점
+  const flat = createBitmap(4, 2);
+  setDot(flat, 0, 0);
+  setDot(flat, 3, 1);
+  const r = rotateCW(flat);
+  assert.equal(r.widthDots, 2);
+  assert.equal(r.heightDots, 4);
+  assert.equal(getDot(r, 1, 0), true,  '왼쪽 위 → 0번 행의 오른쪽');
+  assert.equal(getDot(r, 0, 3), true,  '오른쪽 아래 → 마지막 행의 왼쪽');
+  assert.equal(r.data.reduce((n, b) => n + b.toString(2).replace(/0/g, '').length, 0), 2);
+});
+
+test('appendBlankRows: 흰 행만 늘어난다', () => {
+  const bm = createBitmap(16, 2);
+  bm.data.fill(0xff);
+  const out = appendBlankRows(bm, 3);
+  assert.equal(out.heightDots, 5);
+  assert.deepEqual([...out.data], [255, 255, 255, 255, 0, 0, 0, 0, 0, 0]);
+  assert.equal(appendBlankRows(bm, 0), bm);
+});
+
+/* ── 래스터 명령: 제조사 SDK 출력과 바이트 단위로 같아야 한다 ──
+ * 골든 값 출처: LabelForge (MIT) src/printer/dialects/x2/__fixtures__/vendor-goldens.json
+ * — 제조사 웹 SDK 의 processImageData() 출력을 캡처한 것.
+ * pako 버전이나 zlib 옵션(windowBits 10)이 바뀌어 출력이 달라지면 여기서 잡힌다.
+ */
+const GOLDENS = [
+  ['box-384x120', 384, 120, 'HxAAMAB4AAAAKyiR7coxEQAACASgb250nQzhCTMJp1Qv3/d93/d93/d937/zAXhpALtO64k=',
+    (x, y) => x > 8 && x < 88 && y > 8 && y < 88],
+  ['stride-383x40', 383, 40, 'HxAAMAAoAAAAGSiRm+SpMmkUjaJRNIpG0SgaRfRFAIV3fZ8=', (x) => x % 3 === 0],
+  ['stride-385x40', 385, 40, 'HxAAMQAoAAAAIiiRm+SpMokU1ECS6lENoxpGNYxqGNUwqmFUAyUaAFPBkZ8=', (x) => x % 3 === 0],
+  ['transparent-384x16', 384, 16, 'HxAAMAAQAAAADyiRY2AYBaNg5AIAAwAAAQ==', () => false],
+  ['solid-black-48x48', 48, 48, 'HxAABgAwAAAADSiR+/9/FOADAPf/HvA=', () => true],
+];
+
+for (const [name, w, h, expected, isBlack] of GOLDENS) {
+  test(`encodeRaster 골든: ${name}`, () => {
+    const bm = createBitmap(w, h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (isBlack(x, y)) setDot(bm, x, y);
+    assert.equal(Buffer.from(encodeRaster(bm)).toString('base64'), expected);
+  });
+}
+
+test('encodeRaster: 헤더는 행바이트·높이·압축길이, 풀면 원본', () => {
+  const bm = createBitmap(320, 240);
+  for (let y = 0; y < 240; y += 7) for (let x = 0; x < 320; x += 5) setDot(bm, x, y);
+  const out = encodeRaster(bm);
+  assert.equal(hex(out.subarray(0, 6)), '1f 10 00 28 00 f0', '40바이트/행, 240행 (문서의 캡처와 같은 헤더)');
+  const len = (out[6] << 24) | (out[7] << 16) | (out[8] << 8) | out[9];
+  assert.equal(len, out.length - 10);
+  assert.deepEqual(inflate(out.subarray(10)), bm.data);
+});
+
+/* ── 작업 프레이밍 ── */
+test('buildJob: 간격 라벨은 제조사 앱 캡처와 같은 순서', () => {
+  const bm = createBitmap(320, 240);
+  const { stream, epilogue } = buildJob(bm, { paper: 'gap', density: 10 });
+  const raster = encodeRaster(bm);
+  const head = '1f 80 02 20 1f 70 02 0a 00 00 00 00 00 00 1f c0 01 00 1f 11 51';
+  const tail = '1f 12 20 00 1f c0 01 01';
+  assert.equal(hex(stream), `${head} ${hex(raster)} ${tail}`);
+  assert.equal(hex(epilogue), '1f 11 50');
+});
+
+test('buildJob: 연속 용지는 용지 종류 10, 경계 찾기도 "없음"', () => {
+  const { stream } = buildJob(createBitmap(384, 8), { paper: 'continuous' });
+  assert.equal(hex(stream.subarray(0, 4)), '1f 80 02 10');
+  assert.equal(hex(stream.subarray(-8)), '1f 12 10 00 1f c0 01 01');
+});
+
+test('buildJob: 진하기는 1~15 로 자른다', () => {
+  const at = (d) => buildJob(createBitmap(8, 1), { density: d }).stream[7];
+  assert.deepEqual([0, 8, 99].map(at), [1, 8, 15]);
+});
+
+test('chunkBytes: 90바이트씩, 이어 붙이면 원본', () => {
+  const bytes = Uint8Array.from({ length: 200 }, (_, i) => i);
+  const chunks = chunkBytes(bytes);
+  assert.deepEqual(chunks.map(c => c.length), [90, 90, 20]);
+  assert.deepEqual(Uint8Array.from(chunks.flatMap(c => [...c])), bytes);
+});
+
+test('readGrant: 01 프레임만 크레딧 (02 DC 00 은 MTU 통지)', () => {
+  assert.deepEqual(readGrant(Uint8Array.of(0x01, 0x04)), { set: 4 });
+  assert.deepEqual(readGrant(Uint8Array.of(0x01, 0x01)), { add: 1 });
+  assert.equal(readGrant(Uint8Array.of(0x02, 0xdc, 0x00)), null, '220 크레딧으로 읽으면 흐름 제어가 꺼진다');
+  assert.equal(readGrant(Uint8Array.of(0x01)), null);
+});
+
+test('응답 해석', () => {
+  assert.equal(isDoneReply(Uint8Array.of(0x4f, 0x4b)), true);
+  assert.equal(isDoneReply(Uint8Array.of(0x00, 0x55)), false);
+  assert.equal(decodeBattery(Uint8Array.of(0x00, 87)), 87);
+  assert.equal(decodeBattery(Uint8Array.of(0x10, 0xff)), null);
+  assert.equal(Math.round(printDurationMs(43)), 2000, '실측 속도의 2배를 기다린다');
+});
+
+/* ── 인쇄 절차: 가짜 프린터로 흐름 제어를 검증 ── */
+
+/**
+ * 가짜 프린터.
+ *   - 쓰기를 모두 기록한다
+ *   - credits: true 면 연결 직후 창 4를 주고, 청크 하나 받을 때마다 1개 돌려준다
+ *   - stopPrintJob 뒤의 절취 이송(1F 11 50)을 받으면 "OK" 를 보낸다 (replyDone)
+ */
+function fakePrinter({ credits = true, replyDone = true } = {}) {
+  const writes = [];
+  let statusFn = () => {};
+  let creditFn = () => {};
+  let outstanding = 0;      // 크레딧 없이 보낸 청크 수 (0 초과면 흐름 제어 위반)
+  let window = 0;
+  let maxOverrun = 0;
+  const port = {
+    onStatus:  (fn) => { statusFn = fn; },
+    onCredits: (fn) => { creditFn = fn; },
+    write: async (bytes) => {
+      writes.push(Uint8Array.from(bytes));
+      if (credits) {
+        window--;
+        if (window < 0) { outstanding++; maxOverrun = Math.max(maxOverrun, outstanding); }
+        setTimeout(() => { window++; creditFn(Uint8Array.of(0x01, 0x01)); }, 1);
+      }
+      if (replyDone && bytes.length === 3 && bytes[0] === 0x1f && bytes[1] === 0x11 && bytes[2] === 0x50) {
+        setTimeout(() => statusFn(Uint8Array.of(0x4f, 0x4b)), 3);
+      }
+    },
+  };
+  return {
+    port, writes,
+    open() { if (credits) { window = 4; creditFn(Uint8Array.of(0x01, 0x04)); } },
+    status: (bytes) => statusFn(bytes),
+    get maxOverrun() { return maxOverrun; },
+  };
+}
+
+const FAST = { queryTimeoutMs: 20, minDoneTimeoutMs: 60, creditTimeoutMs: 200 };
+
+function sampleBitmap() {
+  // 압축이 잘 안 되게 채워 청크가 여러 개 나오도록
+  const bm = createBitmap(384, 120);
+  let s = 12345;
+  for (let i = 0; i < bm.data.length; i++) { s = (s * 1103515245 + 12345) >>> 0; bm.data[i] = s >>> 24; }
+  return bm;
+}
+
+test('P50Session.print: 작업 전체가 순서대로, 크레딧 범위 안에서 나간다', async () => {
+  const fake = fakePrinter();
+  const session = new P50Session(fake.port, FAST);
+  fake.open();
+  const bm = sampleBitmap();
+  const progress = [];
+  const result = await session.print(bm, { paper: 'continuous', density: 10, onProgress: p => progress.push(p.phase) });
+
+  const { stream, epilogue } = buildJob(bm, { paper: 'continuous', density: 10 });
+  const sent = fake.writes.flatMap(w => [...w]);
+  assert.deepEqual(Uint8Array.from(sent), Uint8Array.from([...stream, ...epilogue]));
+  assert.ok(fake.writes.length > 10, '여러 청크로 나뉘어야 의미 있는 테스트');
+  assert.ok(fake.writes.slice(0, -1).every(w => w.length <= CHUNK_SIZE));
+  assert.equal(fake.maxOverrun, 0, '크레딧 없이 보낸 청크가 없어야 한다');
+  assert.equal(result.acknowledged, true);
+  assert.equal(progress.at(-1), 'done');
+  assert.equal(session.hasFlowControl, true);
+});
+
+test('P50Session.print: 뒤 여백만큼 행이 늘어난다', async () => {
+  const fake = fakePrinter();
+  const session = new P50Session(fake.port, FAST);
+  fake.open();
+  await session.print(createBitmap(384, 10), { feedAfterDots: 96 });
+  const sent = Uint8Array.from(fake.writes.flatMap(w => [...w]));
+  // 설정(4) + 파라미터(10) + 시작(4) + 되감기(3) 뒤가 래스터 헤더
+  assert.equal(hex(sent.subarray(21, 27)), '1f 10 00 30 00 6a', '10 + 96 = 106행');
+});
+
+test('P50Session.print: 여러 장은 장마다 OK 를 기다린 뒤 같은 작업을 다시 보낸다', async () => {
+  const fake = fakePrinter();
+  const session = new P50Session(fake.port, FAST);
+  fake.open();
+  const bm = createBitmap(384, 16);
+  const result = await session.print(bm, { copies: 3 });
+  const { stream, epilogue } = buildJob(bm);
+  const one = [...stream, ...epilogue];
+  assert.deepEqual(fake.writes.flatMap(w => [...w]), [...one, ...one, ...one]);
+  assert.equal(result.acknowledged, true);
+});
+
+test('P50Session.print: OK 가 안 오면 실패로 던지지 않고 acknowledged=false', async () => {
+  const fake = fakePrinter({ replyDone: false });
+  const session = new P50Session(fake.port, FAST);
+  fake.open();
+  const result = await session.print(createBitmap(384, 8));
+  assert.equal(result.acknowledged, false);
+});
+
+test('P50Session.print: 보내는 도중에 온 OK 는 이 작업의 완료로 치지 않는다', async () => {
+  const fake = fakePrinter({ replyDone: false });
+  const session = new P50Session(fake.port, FAST);
+  fake.open();
+  const bm = sampleBitmap();
+  const printing = session.print(bm);
+  setTimeout(() => fake.status(Uint8Array.of(0x4f, 0x4b)), 5);   // 전송 중에 도착한 묵은 OK
+  const result = await printing;
+  assert.equal(result.acknowledged, false);
+});
+
+test('P50Session.print: 크레딧 알림이 전혀 없으면 고정 간격으로 보낸다', async () => {
+  const fake = fakePrinter({ credits: false });
+  const session = new P50Session(fake.port, FAST);
+  const bm = createBitmap(384, 8);
+  const result = await session.print(bm);
+  const { stream, epilogue } = buildJob(bm);
+  assert.deepEqual(fake.writes.flatMap(w => [...w]), [...stream, ...epilogue]);
+  assert.equal(session.hasFlowControl, false);
+  assert.equal(result.acknowledged, true);
+});
+
+test('P50Session.print: 취소하면 남은 청크를 보내지 않는다', async () => {
+  const fake = fakePrinter();
+  const session = new P50Session(fake.port, FAST);
+  fake.open();
+  const abort = new AbortController();
+  const bm = sampleBitmap();
+  const total = buildJob(bm).stream.length;
+  const printing = session.print(bm, { signal: abort.signal, onProgress: (p) => { if (p.sent > 300) abort.abort(); } });
+  await assert.rejects(printing, { name: 'AbortError' });
+  const sent = fake.writes.reduce((n, w) => n + w.length, 0);
+  assert.ok(sent < total, `전부 보내면 안 된다 (${sent}/${total})`);
+});
+
+test('P50Session.query: 다음 알림을 응답으로 받고, 무응답이면 null', async () => {
+  const fake = fakePrinter({ credits: false, replyDone: false });
+  const session = new P50Session(fake.port, FAST);
+  const p = session.battery();
+  setTimeout(() => fake.status(Uint8Array.of(0x00, 64)), 2);
+  assert.equal(await p, 64);
+  assert.equal(await session.battery(), null);
+  assert.equal(hex(fake.writes[0]), '10 ff 50 f1');
+});
+
+test('CreditWindow: 끊기면 timeout 뒤 진행한다 (영영 멈추지 않는다)', async () => {
+  const w = new CreditWindow();
+  w.onNotify(Uint8Array.of(0x01, 0x04));
+  for (let i = 0; i < 4; i++) await w.acquire();
+  const t0 = Date.now();
+  await w.acquire({ timeoutMs: 30 });
+  assert.ok(Date.now() - t0 >= 25);
+});

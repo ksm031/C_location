@@ -1,15 +1,19 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, lazy, Suspense } from 'react';
 import LocationAccordion from './LocationAccordion';
 import SystemItemsPanel from './SystemItemsPanel';
 import ToteMemoModal from './ToteMemoModal';
 import { getImgs } from '../lib/imageUtils';
 import { cardDate, REASON_STYLE, compareLocation, checkOutcome, OUTCOME_STYLE, memoKeyOf, wmsProblemUrl } from '../lib/utils';
 
+// 인쇄 코드(블루투스 · 압축)는 버튼을 누를 때만 내려받는다 — 인쇄 안 하는 사람의 첫 로딩을 늘리지 않게
+const PrintLabelModal = lazy(() => import('./PrintLabelModal'));
+
 export default function DetailPanel({ analysis, checks, onCheck, onUncheck, stars = {}, onStarToggle, user, onBack, memo, onMemoSave, onMemoDelete }) {
   const [sortBy, setSortBy]       = useState('location'); // 'location' | 'time'
   const [filterBy, setFilter]     = useState('all');       // 'all' | 'unchecked' | 'found' | 'not_found'
   const [showSysItems, setShowSysItems] = useState(false);
   const [memoOpen, setMemoOpen]   = useState(false);
+  const [printOpen, setPrintOpen] = useState(false); // 라벨 인쇄 모달
   const [thumbs, setThumbs]       = useState({}); // { barcode: dataUrl }
 
   // analysis 바뀌면 패널 닫기
@@ -277,19 +281,30 @@ export default function DetailPanel({ analysis, checks, onCheck, onUncheck, star
           </div>
         )}
 
-        {/* 행 5: 메모 — '자세히' 와 세로로 겹쳐 오터치가 나서 별도 줄, 좌측 정렬 */}
+        {/* 행 5: 메모 · 라벨 인쇄 — '자세히' 와 세로로 겹쳐 오터치가 나서 별도 줄, 좌측 정렬 */}
         <div className="mt-1.5">
-          <button
-            onClick={() => setMemoOpen(true)}
-            className={`flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border transition-colors
-              ${memo
-                ? 'text-amber-700 bg-amber-50 border-amber-200 hover:bg-amber-100'
-                : 'text-slate-400 border-slate-200 hover:bg-slate-50 hover:text-slate-600'
-              }`}
-          >
-            <span>{memo ? '📝' : '✎'}</span>
-            <span>{memo ? '메모' : '메모 추가'}</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setMemoOpen(true)}
+              className={`flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border transition-colors
+                ${memo
+                  ? 'text-amber-700 bg-amber-50 border-amber-200 hover:bg-amber-100'
+                  : 'text-slate-400 border-slate-200 hover:bg-slate-50 hover:text-slate-600'
+                }`}
+            >
+              <span>{memo ? '📝' : '✎'}</span>
+              <span>{memo ? '메모' : '메모 추가'}</span>
+            </button>
+            {/* 라벨 인쇄 (P50 열전사 프린터, 블루투스) */}
+            <button
+              onClick={() => setPrintOpen(true)}
+              className="flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border transition-colors
+                         text-slate-500 border-slate-200 hover:bg-slate-50 hover:text-slate-700"
+            >
+              <span>🖨</span>
+              <span>라벨 인쇄</span>
+            </button>
+          </div>
           {memo && (
             <p className="mt-1 text-xs text-amber-700 bg-amber-50 rounded-lg px-2.5 py-1.5 whitespace-pre-wrap">
               {memo}
@@ -365,6 +380,17 @@ export default function DetailPanel({ analysis, checks, onCheck, onUncheck, star
           onDelete={() => onMemoDelete(memoKeyOf(analysis))}
           onClose={() => setMemoOpen(false)}
         />
+      )}
+
+      {/* 라벨 인쇄 모달 */}
+      {printOpen && (
+        <Suspense fallback={null}>
+          <PrintLabelModal
+            analysis={analysis}
+            checks={checks}
+            onClose={() => setPrintOpen(false)}
+          />
+        </Suspense>
       )}
 
       {/* 로케이션 목록 */}
