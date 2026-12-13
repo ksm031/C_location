@@ -13,7 +13,7 @@ const SETTINGS_KEY = 'ps_print_settings';
  * 뒤 여백 기본값. 인쇄가 끝난 자리(헤드)에서 절취 칼날까지 용지를 더 내보내는 길이.
  * 실물로 맞춰야 하는 값이라 설정에서 바꿀 수 있게 둔다.
  */
-const DEFAULT_SETTINGS = { locationCodes: false, density: DEFAULT_DENSITY, feedMm: 12 };
+const DEFAULT_SETTINGS = { density: DEFAULT_DENSITY, feedMm: 12 };
 
 function loadSettings() {
   try {
@@ -69,7 +69,7 @@ export default function PrintLabelModal({ analysis, checks, onClose }) {
   // 미리보기 = 실제로 보낼 비트맵
   useEffect(() => {
     try {
-      const rendered = renderLabel(data, { locationCodes: settings.locationCodes });
+      const rendered = renderLabel(data);
       setLabel(rendered);
       if (canvasRef.current) paintBitmap(canvasRef.current, rendered.bitmap);
     } catch (e) {
@@ -77,7 +77,7 @@ export default function PrintLabelModal({ analysis, checks, onClose }) {
       setLabel(null);
       setError('라벨을 그리지 못했습니다');
     }
-  }, [data, settings.locationCodes]);
+  }, [data]);
 
   // 창을 닫으면 진행 중인 인쇄를 멈춘다
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -196,15 +196,6 @@ export default function PrintLabelModal({ analysis, checks, onClose }) {
                 미확인 로케이션만
               </label>
             )}
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={settings.locationCodes}
-                onChange={e => update({ locationCodes: e.target.checked })}
-                className="w-4 h-4 accent-emerald-600"
-              />
-              로케이션 QR 포함
-            </label>
             <div className="flex items-center gap-2">
               <span>매수</span>
               <button

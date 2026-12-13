@@ -5,8 +5,8 @@
  *   가로 = 헤드 폭 384 dots (48mm, 고정) · 세로 = 내용만큼 (연속 용지)
  *   로케이션은 한 줄로 끊김 없이 내려간다.
  *
- * 바코드는 QR 로 찍는다. CODE128 은 로케이션 코드·영문 상품 바코드가 48mm 에
- * 가로로 안 들어가서(최소 52mm) 눕히거나 세워야 했는데, QR 은 2cm 안쪽에 들어간다.
+ * 상품 바코드는 QR 로 찍는다. 영문 섞인 상품 바코드는 CODE128 로 48mm 폭에
+ * 안 들어가는데(52mm 이상), QR 은 2cm 안쪽에 들어간다. 로케이션은 글자로만 적는다.
  *
  * 한글은 브라우저가 그리므로 프린터 폰트 문제가 없다. 그린 뒤 흑/백으로 가른(1비트)
  * 그림이 그대로 프린터로 나가고, 미리보기도 그 그림이다. 0번 행(맨 위)이 먼저 인쇄된다.
@@ -124,11 +124,10 @@ function paintHeader(ctx, data, y) {
 }
 
 /**
- * 상품: 상품명, 그 아래 왼쪽에 QR · 오른쪽에 바코드 값과 수량
+ * 상품: 상품명, 바코드 값 한 줄, 그 아래 왼쪽에 QR · 오른쪽에 수량
  *
  *   뽀로로 배변 팬티 2P
- *   ▓▓▓▓▓  8801234567
- *   ▓▓▓▓▓  890
+ *   8801234567890
  *   ▓▓▓▓▓  전산 12개
  *   ▓▓▓▓▓  실사 ____
  */
@@ -141,39 +140,38 @@ function paintProduct(ctx, product, y) {
     }
   }
 
+  // 바코드 값: 끊지 않고 한 줄로. 길면 글자를 줄여서 맞춘다 (나눠 적으면 헷갈린다).
+  if (product.barcode) {
+    let px = 34;
+    for (;;) {
+      ctx.font = font(px, MONO, 700);
+      if (ctx.measureText(product.barcode).width <= CW || px <= 20) break;
+      px -= 2;
+    }
+    // 가장 작은 글자로도 안 들어가는 긴 값(30자 남짓 이상)만 어쩔 수 없이 줄을 넘긴다
+    for (const line of chunkText(ctx, product.barcode, CW)) {
+      ctx.fillText(line, PAD_X, y + 18);
+      y += px + 8;
+    }
+  }
+
   const rows = qrMatrix(product.barcode);
   const dots = rows ? qrDots(rows.length, 156, 4, 7) : 0;
   const size = rows ? rows.length * dots : 0;
   const quiet = QR_QUIET_MODULES * dots;
-  const top = y + (rows ? Math.max(8, quiet - 8) : 6);   // 상품명 줄의 아래 여백이 이미 8 dots 쯤 있다
+  const top = y + (rows ? Math.max(8, quiet - 8) : 6);   // 윗줄의 아래 여백이 이미 8 dots 쯤 있다
   if (rows) drawQr(ctx, rows, quiet, top, dots);
 
-  // 오른쪽 칸
+  // 오른쪽 칸: 전산 12개 / 실사 ______  (QR 높이 가운데에 맞춘다)
   const tx = rows ? quiet + size + quiet : PAD_X;
   const tw = W - PAD_X - tx;
-  let ty = top;
+  const blockH = (product.qty != null ? 44 : 0) + 44;
+  let ty = top + Math.max(0, Math.round((size - blockH) / 2));
 
-  // 바코드 값: 끝 3자리를 크게 (화면과 같은 규칙 — 끝자리로 대조한다)
-  const head = product.barcode.slice(0, -3);
-  const tail = product.barcode.slice(-3);
-  ctx.font = font(24, MONO, 500);
-  const headLines = chunkText(ctx, head, tw);
-  headLines.forEach((line) => { ctx.fillText(line, tx, ty + 14); ty += 30; });
-  const lastW = headLines.length > 0 ? ctx.measureText(headLines[headLines.length - 1]).width : 0;
-  ctx.font = font(36, MONO, 700);
-  if (headLines.length > 0 && lastW + ctx.measureText(tail).width <= tw) {
-    ctx.fillText(tail, tx + lastW, ty - 30 + 12);   // 같은 줄에 이어서
-    ty += 8;
-  } else {
-    ctx.fillText(tail, tx, ty + 18);
-    ty += 44;
-  }
-
-  // 전산 12개 / 실사 ______
   ctx.font = font(28);
   if (product.qty != null) {
     ctx.fillText(fitText(ctx, `전산 ${product.qty}개`, tw), tx, ty + 20);
-    ty += 40;
+    ty += 44;
   }
   ctx.fillText('실사', tx, ty + 20);
   const lx = tx + ctx.measureText('실사').width + 10;
@@ -189,9 +187,8 @@ function paintProduct(ctx, product, y) {
  *   32A10 43 501 □
  *            502 □
  *         44 301 □
- * withQr 이면 줄마다 왼쪽에 그 로케이션의 QR 을 붙인다 (줄이 높아진다).
  */
-function paintLocations(ctx, data, y, withQr) {
+function paintLocations(ctx, data, y) {
   const title = data.onlyUnchecked && data.totalLocations !== data.uncheckedLocations
     ? `로케이션 미확인 ${data.uncheckedLocations}/${data.totalLocations}`
     : `로케이션 ${data.locations.length}곳`;
@@ -200,17 +197,10 @@ function paintLocations(ctx, data, y, withQr) {
   ctx.fillRect(PAD_X, y + 34, CW, 2);
   y += 46;
 
-  const rows = groupLocations(data.locations.map(l => l.code)).map(r => ({
-    ...r,
-    qr: withQr ? qrMatrix(r.code) : null,
-  }));
-  const BOX = 26, ZONE_GAP = 12;
-  const QR_DOTS = 3;
-  const qrMax = Math.max(0, ...rows.map(r => (r.qr ? r.qr.length * QR_DOTS : 0)));
-  const qrQuiet = QR_QUIET_MODULES * QR_DOTS;
-  const textX = withQr ? qrQuiet + qrMax + qrQuiet : PAD_X;
+  const rows = groupLocations(data.locations.map(l => l.code));
+  const BOX = 26, ZONE_GAP = 12, ROW_H = 44;
+  const textX = PAD_X;
   const textMax = W - PAD_X - BOX - 12 - textX;
-  const rowH = withQr ? qrMax + qrQuiet * 2 : 44;
 
   // 칸 위치 (글자 수) — 고정폭이라 글자 수로 줄을 맞춘다.
   // 라인+번호는 붙여 쓴다(42C7 · 42MD11). 라인 글자 수가 달라도 코드 안에 빈칸이 생기지 않게.
@@ -226,7 +216,7 @@ function paintLocations(ctx, data, y, withQr) {
   const cellAt = bayAt + bayLen + 1;
   const colOf = (r, i) => [0, areaLen, areaLen + r.parts[1].length, bayAt, cellAt][i];
 
-  // 글자 크기: 34px 에서 시작해 칸에 들어갈 때까지 줄인다 (QR 이 붙으면 자리가 좁다)
+  // 글자 크기: 34px 에서 시작해 칸에 들어갈 때까지 줄인다
   let px = 34;
   let charW = 0;
   for (;;) {
@@ -237,10 +227,8 @@ function paintLocations(ctx, data, y, withQr) {
   }
 
   rows.forEach((r, n) => {
-    if (n > 0 && r.from <= 2 && !withQr) y += ZONE_GAP;
-    if (n > 0 && r.from <= 2 && withQr) { dashedRule(ctx, y - 1); }   // QR 줄은 이미 높아서 점선으로 구분
-    const mid = y + rowH / 2;
-    if (r.qr) drawQr(ctx, r.qr, qrQuiet, Math.round(mid - (r.qr.length * QR_DOTS) / 2), QR_DOTS);
+    if (n > 0 && r.from <= 2) y += ZONE_GAP;
+    const mid = y + ROW_H / 2;
     ctx.font = font(px, MONO, 700);
     if (!r.parts) {
       ctx.fillText(fitText(ctx, r.code.replace(/^66-/, ''), textMax), textX, mid);
@@ -248,13 +236,13 @@ function paintLocations(ctx, data, y, withQr) {
       for (let i = r.from; i < r.parts.length; i++) ctx.fillText(r.parts[i], textX + colOf(r, i) * charW, mid);
     }
     drawCheckbox(ctx, W - PAD_X - BOX, mid, BOX);
-    y += rowH;
+    y += ROW_H;
   });
   return y;
 }
 
 /** 라벨 전체를 그리고 끝난 y 를 돌려준다 (높이 재기와 실제 그리기에 같이 쓴다) */
-function paint(ctx, data, { locationCodes = false } = {}) {
+function paint(ctx, data) {
   ctx.fillStyle = '#000';
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
@@ -264,7 +252,7 @@ function paint(ctx, data, { locationCodes = false } = {}) {
     if (i > 0) { dashedRule(ctx, y + 4); y += 16; }
     y = paintProduct(ctx, p, y);
   });
-  y = paintLocations(ctx, data, y + 6, locationCodes);
+  y = paintLocations(ctx, data, y + 6);
   return Math.ceil(y + PAD_BOTTOM);
 }
 
@@ -272,16 +260,14 @@ function paint(ctx, data, { locationCodes = false } = {}) {
  * 라벨 한 장을 그린다.
  *
  * @param {object} data  buildLabelData() 결과
- * @param {object} opts
- * @param {boolean} opts.locationCodes  로케이션마다 QR 을 붙인다 (라벨이 길어진다)
  * @returns {{ bitmap, lengthMm }}  bitmap = 프린터로 보낼 1비트 그림 (폭 384 dots)
  */
-export function renderLabel(data, opts = {}) {
+export function renderLabel(data) {
   // 1) 높이 재기: 작은 캔버스에 한 번 그려 본다 (밖으로 나간 부분은 버려진다)
   const probe = document.createElement('canvas');
   probe.width = W;
   probe.height = 8;
-  const height = paint(probe.getContext('2d'), data, opts);
+  const height = paint(probe.getContext('2d'), data);
 
   // 2) 실제 그리기
   const canvas = document.createElement('canvas');
@@ -290,7 +276,7 @@ export function renderLabel(data, opts = {}) {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, W, height);
-  paint(ctx, data, opts);
+  paint(ctx, data);
 
   const bitmap = packRgba(ctx.getImageData(0, 0, W, height).data, W, height);
   return { bitmap, lengthMm: height / DOTS_PER_MM };
