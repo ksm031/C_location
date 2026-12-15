@@ -16,7 +16,7 @@
  *   32A10 43 501 □
  *            502 □
  *
- *   가로 = 헤드 폭 384 dots (48mm, 고정) · 세로 = 내용만큼 (연속 용지)
+ *   가로 = 인쇄 폭 (기본 384 dots = 48mm, 설정에서 줄일 수 있다) · 세로 = 내용만큼 (연속 용지)
  *   로케이션은 한 줄로 끊김 없이 내려간다.
  *
  * 상품 바코드는 QR 로 찍는다. 영문 섞인 상품 바코드는 CODE128 로 48mm 폭에
@@ -29,9 +29,13 @@ import { HEAD_WIDTH_DOTS, DOTS_PER_MM, packRgba, toRgba } from '../printer/bitma
 import { qrMatrix, QR_QUIET_MODULES } from './qr.js';
 import { groupLocations } from './labelData.js';
 
-const W = HEAD_WIDTH_DOTS;
-const PAD_X = 10;             // 헤드 양 끝 여백 (끝 dot 은 잘 안 찍히는 경우가 있다)
-const CW = W - PAD_X * 2;     // 내용 폭
+const PAD_X = 10;             // 양 끝 여백 (끝 dot 은 잘 안 찍히는 경우가 있다)
+/** 인쇄 폭 범위 (dots). 이보다 좁으면 QR 과 로케이션 한 줄이 들어가지 않는다. */
+export const MIN_WIDTH_DOTS = 25 * DOTS_PER_MM;
+export const MAX_WIDTH_DOTS = HEAD_WIDTH_DOTS;
+// 그리는 동안의 폭. renderLabel() 이 시작할 때 정한다 (그리기는 동기라 겹쳐 돌지 않는다).
+let W = HEAD_WIDTH_DOTS;
+let CW = W - PAD_X * 2;       // 내용 폭
 const PAD_TOP = 14;
 const PAD_BOTTOM = 14;
 
@@ -124,10 +128,17 @@ function paintHeader(ctx, data, y) {
   }
   const meta = [data.date, data.by].filter(Boolean).join(' ');
   ctx.font = font(22, SANS, 500);
-  ctx.textAlign = 'right';
-  ctx.fillText(fitText(ctx, meta, W - PAD_X - left), W - PAD_X, mid + 1);
-  ctx.textAlign = 'left';
-  y += 46;
+  if (ctx.measureText(meta).width <= W - PAD_X - left) {
+    ctx.textAlign = 'right';
+    ctx.fillText(meta, W - PAD_X, mid + 1);
+    ctx.textAlign = 'left';
+    y += 46;
+  } else {
+    // 폭이 좁아 딱지 옆에 안 들어가면 아랫줄로 내린다
+    y += 46;
+    ctx.fillText(fitText(ctx, meta, CW), PAD_X, y + 12);
+    y += 34;
+  }
 
   if (data.toteId) {
     ctx.font = font(28, MONO, 700);
@@ -171,17 +182,23 @@ function paintProduct(ctx, product, y) {
   }
 
   const rows = qrMatrix(product.barcode);
-  const dots = rows ? qrDots(rows.length, 156, 4, 7) : 0;
+  const dots = rows ? qrDots(rows.length, Math.min(156, Math.floor(W * 0.41)), 3, 7) : 0;
   const size = rows ? rows.length * dots : 0;
   const quiet = QR_QUIET_MODULES * dots;
   const top = y + (rows ? Math.max(8, quiet - 8) : 6);   // 윗줄의 아래 여백이 이미 8 dots 쯤 있다
   if (rows) drawQr(ctx, rows, quiet, top, dots);
 
   // 오른쪽 칸: 수량. '2개 부족' 은 '2개' / '부족' 두 줄로 나눠 적는다 (QR 높이 가운데에 맞춘다)
-  const tx = rows ? quiet + size + quiet : PAD_X;
+  // 폭이 좁아 QR 옆에 자리가 없으면 수량은 QR 아래로 내린다
+  const beside = rows && W - PAD_X - (quiet + size + quiet) >= 96;
+  const tx = beside ? quiet + size + quiet : PAD_X;
   const tw = W - PAD_X - tx;
   let bottom = rows ? top + size + quiet : top;
-  if (product.qtyText) {
+  if (product.qtyText && rows && !beside) {
+    ctx.font = font(34);
+    ctx.fillText(fitText(ctx, product.qtyText, CW), PAD_X, bottom + 18);
+    bottom += 44;
+  } else if (product.qtyText) {
     const lines = product.qtyText.split(' ').filter(Boolean);
     let px = 40;
     for (;;) {
@@ -243,7 +260,7 @@ function paintLocations(ctx, data, y) {
   for (;;) {
     ctx.font = font(px, MONO, 700);
     charW = ctx.measureText('0').width;
-    if ((cellAt + cellLen) * charW <= textMax || px <= 22) break;
+    if ((cellAt + cellLen) * charW <= textMax || px <= 18) break;
     px -= 2;
   }
 
@@ -289,9 +306,14 @@ function paint(ctx, data) {
  * 라벨 한 장을 그린다.
  *
  * @param {object} data  buildLabelData() 결과
- * @returns {{ bitmap, lengthMm }}  bitmap = 프린터로 보낼 1비트 그림 (폭 384 dots)
+ * @param {object} opts
+ * @param {number} opts.widthDots  인쇄 폭 (dots). 기본 384 = 48mm. 범위를 벗어나면 맞춰 자른다.
+ * @returns {{ bitmap, lengthMm, widthMm }}  bitmap = 1비트 그림 (폭 = widthDots)
  */
-export function renderLabel(data) {
+export function renderLabel(data, { widthDots = HEAD_WIDTH_DOTS } = {}) {
+  W = Math.max(MIN_WIDTH_DOTS, Math.min(MAX_WIDTH_DOTS, Math.round(Number(widthDots) || HEAD_WIDTH_DOTS)));
+  CW = W - PAD_X * 2;
+
   // 1) 높이 재기: 작은 캔버스에 한 번 그려 본다 (밖으로 나간 부분은 버려진다)
   const probe = document.createElement('canvas');
   probe.width = W;
@@ -308,7 +330,7 @@ export function renderLabel(data) {
   paint(ctx, data);
 
   const bitmap = packRgba(ctx.getImageData(0, 0, W, height).data, W, height);
-  return { bitmap, lengthMm: height / DOTS_PER_MM };
+  return { bitmap, lengthMm: height / DOTS_PER_MM, widthMm: W / DOTS_PER_MM };
 }
 
 /** 1비트 그림을 캔버스에 그린다 (미리보기 · 이미지 저장) */

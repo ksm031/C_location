@@ -1,0 +1,90 @@
+/**
+ * ESC/POS 래스터 인쇄 — Bixolon SPP-R200 시리즈 (명령 체계 이름은 BXL/POS).
+ *
+ * P50 과 달리 명령이 공개돼 있다 (제조사 Command Manual 의 "GS v 0 — Print raster bit image").
+ * 그림 전체를 1비트 래스터로 보내고, 뒤 여백은 이송 명령으로 내보낸다.
+ *
+ * 순수 함수 + 쓰기 함수 하나만 받는 전송 루프 → node --test 로 검증.
+ */
+
+const ESC = 0x1b;
+const GS  = 0x1d;
+
+/**
+ * 한 번에 보내는 행 수. 그림을 띠로 잘라 띠마다 완결된 명령 하나로 보낸다.
+ *  - 프린터 수신 버퍼를 넘기지 않는다 (384 dots × 48행 = 2304 바이트)
+ *  - 띠 사이에서 취소해도 프린터가 "그림 데이터를 더 기다리는" 상태로 남지 않는다
+ */
+export const BAND_ROWS = 48;
+
+/** ESC @ — 초기화 (앞선 작업이 남긴 설정을 지운다) */
+export const cmdInit = () => Uint8Array.of(ESC, 0x40);
+
+/**
+ * GS v 0 m xL xH yL yH d… — 래스터 비트 이미지.
+ * m=0(등배), x = 한 행의 바이트 수, y = 행 수. 데이터는 행 우선 · MSB 가 왼쪽 · 1 = 검정으로
+ * 우리 비트맵 형식과 같아서 그대로 붙인다.
+ */
+export function cmdRasterBand(bitmap, y0, rows) {
+  const { rowBytes } = bitmap;
+  const out = new Uint8Array(8 + rowBytes * rows);
+  out.set([GS, 0x76, 0x30, 0x00, rowBytes & 0xff, rowBytes >> 8, rows & 0xff, rows >> 8]);
+  out.set(bitmap.data.subarray(y0 * rowBytes, (y0 + rows) * rowBytes), 8);
+  return out;
+}
+
+/** ESC J n — n dots 만큼 용지를 내보낸다 (한 번에 255 까지라 나눠 보낸다) */
+export function cmdFeedDots(dots) {
+  let left = Math.max(0, Math.round(dots));
+  const out = [];
+  while (left > 0) {
+    const n = Math.min(255, left);
+    out.push(ESC, 0x4a, n);
+    left -= n;
+  }
+  return Uint8Array.from(out);
+}
+
+/**
+ * 라벨 한 장 → 보낼 조각들. 조각 하나하나가 완결된 명령이다.
+ * @param {object} bitmap                 헤드 폭에 맞춘 1비트 그림
+ * @param {object} opts
+ * @param {number} opts.feedAfterDots     인쇄 뒤에 더 내보낼 길이 (절취 위치까지)
+ */
+export function buildEscPosJob(bitmap, { feedAfterDots = 0 } = {}) {
+  const chunks = [cmdInit()];
+  for (let y = 0; y < bitmap.heightDots; y += BAND_ROWS) {
+    chunks.push(cmdRasterBand(bitmap, y, Math.min(BAND_ROWS, bitmap.heightDots - y)));
+  }
+  const feed = cmdFeedDots(feedAfterDots);
+  if (feed.length > 0) chunks.push(feed);
+  return chunks;
+}
+
+/**
+ * 조각들을 차례로 보낸다.
+ * 이 프린터는 인쇄가 끝났다는 신호를 보내지 않으므로, 다 보낸 것을 완료로 본다.
+ *
+ * @param {(bytes: Uint8Array) => Promise<void>} write  한 조각을 보내고, 받아들여지면 끝나는 함수
+ * @param {object} bitmap
+ * @param {object} opts
+ * @param {number}      opts.copies
+ * @param {number}      opts.feedAfterDots
+ * @param {AbortSignal} opts.signal       조각 사이에서만 멈춘다 (명령 중간에 끊지 않는다)
+ * @param {function}    opts.onProgress   ({ phase: 'transfer', sent, total, copy })
+ */
+export async function sendEscPosJob(write, bitmap, { copies = 1, feedAfterDots = 0, signal, onProgress } = {}) {
+  const chunks = buildEscPosJob(bitmap, { feedAfterDots });
+  const total = chunks.reduce((n, c) => n + c.length, 0);
+  const count = Math.max(1, Math.round(copies) || 1);
+  for (let copy = 1; copy <= count; copy++) {
+    let sent = 0;
+    for (const chunk of chunks) {
+      signal?.throwIfAborted();
+      await write(chunk);
+      sent += chunk.length;
+      onProgress?.({ phase: 'transfer', sent, total, copy });
+    }
+  }
+  return { acknowledged: true };
+}

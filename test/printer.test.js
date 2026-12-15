@@ -260,3 +260,129 @@ test('CreditWindow: 끊기면 timeout 뒤 진행한다 (영영 멈추지 않는�
   await w.acquire({ timeoutMs: 30 });
   assert.ok(Date.now() - t0 >= 25);
 });
+
+// ── 좁은 용지: 헤드 폭에 자리 잡기 ─────────────────────────────────────────────
+
+import { placeOnHead, getDot } from '../src/lib/printer/bitmap.js';
+
+test('placeOnHead: 좁은 그림을 왼쪽·가운데·오른쪽에 놓는다', () => {
+  const bm = createBitmap(10, 2);
+  setDot(bm, 0, 0);
+  setDot(bm, 9, 1);
+  const dotsOf = (b) => {
+    const out = [];
+    for (let y = 0; y < b.heightDots; y++) for (let x = 0; x < b.widthDots; x++) if (getDot(b, x, y)) out.push([x, y]);
+    return out;
+  };
+  const left = placeOnHead(bm, 32, 'left');
+  assert.equal(left.widthDots, 32);
+  assert.equal(left.rowBytes, 4);
+  assert.deepEqual(dotsOf(left), [[0, 0], [9, 1]]);
+  assert.deepEqual(dotsOf(placeOnHead(bm, 32, 'center')), [[11, 0], [20, 1]]);
+  assert.deepEqual(dotsOf(placeOnHead(bm, 32, 'right')), [[22, 0], [31, 1]]);
+  assert.deepEqual(dotsOf(placeOnHead(bm, 32)), [[11, 0], [20, 1]], '기본은 가운데');
+});
+
+test('placeOnHead: 폭이 같으면 그대로, 넓으면 오른쪽을 자른다', () => {
+  const same = createBitmap(384, 3);
+  assert.equal(placeOnHead(same, 384, 'center'), same);
+  const wide = createBitmap(40, 1);
+  setDot(wide, 5, 0);
+  setDot(wide, 39, 0);
+  const cut = placeOnHead(wide, 32, 'center');
+  assert.equal(cut.widthDots, 32);
+  assert.equal(getDot(cut, 5, 0), true);
+  assert.equal(cut.data.reduce((n, b) => n + b, 0), 128 >> 5);
+});
+
+// ── ESC/POS (Bixolon SPP-R200) ───────────────────────────────────────────────
+
+import { BAND_ROWS, cmdInit, cmdRasterBand, cmdFeedDots, buildEscPosJob, sendEscPosJob } from '../src/lib/printer/escpos.js';
+
+/** 줄마다 다른 값이 들어간 그림 (띠가 섞이면 바로 드러난다) */
+function stripes(widthDots, heightDots) {
+  const bm = createBitmap(widthDots, heightDots);
+  for (let y = 0; y < heightDots; y++) bm.data.fill((y % 255) + 1, y * bm.rowBytes, (y + 1) * bm.rowBytes);
+  return bm;
+}
+
+test('ESC/POS: 래스터 띠 명령 GS v 0', () => {
+  const bm = stripes(384, 100);
+  const band = cmdRasterBand(bm, 48, 3);
+  // GS 'v' '0' m=0  xL xH = 48 바이트/행  yL yH = 3행
+  assert.deepEqual([...band.subarray(0, 8)], [0x1d, 0x76, 0x30, 0x00, 48, 0, 3, 0]);
+  assert.equal(band.length, 8 + 48 * 3);
+  assert.equal(band[8], 49);
+  assert.equal(band[8 + 48], 50);
+  assert.equal(band[band.length - 1], 51);
+});
+
+test('ESC/POS: 행 수가 255 를 넘으면 yH 로 넘어간다', () => {
+  const band = cmdRasterBand(stripes(16, 300), 0, 300);
+  assert.deepEqual([...band.subarray(4, 8)], [2, 0, 300 & 0xff, 300 >> 8]);
+});
+
+test('ESC/POS: 이송은 255 dots 씩 나눠 보낸다', () => {
+  assert.deepEqual([...cmdFeedDots(96)], [0x1b, 0x4a, 96]);
+  assert.deepEqual([...cmdFeedDots(600)], [0x1b, 0x4a, 255, 0x1b, 0x4a, 255, 0x1b, 0x4a, 90]);
+  assert.equal(cmdFeedDots(0).length, 0);
+  assert.equal(cmdFeedDots(-5).length, 0);
+});
+
+test('ESC/POS: 작업 = 초기화 + 띠들 + 이송, 띠를 이으면 원본 그림', () => {
+  const bm = stripes(384, BAND_ROWS * 2 + 10);
+  const chunks = buildEscPosJob(bm, { feedAfterDots: 96 });
+  assert.deepEqual([...chunks[0]], [...cmdInit()]);
+  assert.deepEqual([...chunks[0]], [0x1b, 0x40]);
+  assert.equal(chunks.length, 1 + 3 + 1);
+  assert.deepEqual([...chunks.at(-1)], [0x1b, 0x4a, 96]);
+  const rows = chunks.slice(1, 4).map(c => c[6] | (c[7] << 8));
+  assert.deepEqual(rows, [BAND_ROWS, BAND_ROWS, 10]);
+  const image = Buffer.concat(chunks.slice(1, 4).map(c => Buffer.from(c.subarray(8))));
+  assert.deepEqual([...image], [...bm.data]);
+  // 뒤 여백이 없으면 이송 명령도 없다
+  assert.equal(buildEscPosJob(bm).length, 1 + 3);
+});
+
+test('ESC/POS 전송: 순서대로 다 보내고 진행률을 알린다', async () => {
+  const bm = stripes(384, 100);
+  const expected = buildEscPosJob(bm, { feedAfterDots: 40 });
+  const written = [];
+  const progress = [];
+  const result = await sendEscPosJob(async (b) => { written.push(b); }, bm, {
+    copies: 2, feedAfterDots: 40, onProgress: (p) => progress.push(p),
+  });
+  assert.deepEqual(result, { acknowledged: true });
+  assert.equal(written.length, expected.length * 2);
+  const once = Buffer.concat(expected.map(c => Buffer.from(c)));
+  assert.deepEqual(Buffer.concat(written.map(c => Buffer.from(c))), Buffer.concat([once, once]));
+  assert.equal(progress.at(-1).sent, progress.at(-1).total);
+  assert.equal(progress.at(-1).copy, 2);
+  assert.equal(progress.every(p => p.phase === 'transfer' && p.sent <= p.total), true);
+});
+
+test('ESC/POS 전송: 취소는 띠 사이에서만 — 보낸 조각은 모두 완결된 명령', async () => {
+  const bm = stripes(384, BAND_ROWS * 6);
+  const abort = new AbortController();
+  const written = [];
+  await assert.rejects(
+    sendEscPosJob(async (b) => {
+      written.push(b);
+      if (written.length === 3) abort.abort(new DOMException('취소', 'AbortError'));
+    }, bm, { signal: abort.signal }),
+    { name: 'AbortError' },
+  );
+  assert.equal(written.length, 3);
+  for (const chunk of written.slice(1)) {
+    const rowBytes = chunk[4] | (chunk[5] << 8);
+    const rows = chunk[6] | (chunk[7] << 8);
+    assert.equal(chunk.length, 8 + rowBytes * rows);
+  }
+});
+
+test('ESC/POS 전송: 쓰기 오류는 그대로 올라온다', async () => {
+  await assert.rejects(
+    sendEscPosJob(async () => { throw new Error('포트 끊김'); }, stripes(384, 10)),
+    /포트 끊김/,
+  );
+});

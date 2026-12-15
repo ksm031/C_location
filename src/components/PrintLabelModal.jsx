@@ -1,41 +1,56 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { buildLabelData } from '../lib/label/labelData';
-import { renderLabel, paintBitmap } from '../lib/label/renderLabel';
-import { printer, bluetoothSupport, isIOS } from '../lib/printer/p50Ble';
-import { DOTS_PER_MM } from '../lib/printer/bitmap';
-import {
-  DEFAULT_DENSITY, MIN_DENSITY, MAX_DENSITY, PRINT_ROWS_PER_SECOND,
-} from '../lib/printer/p50Protocol';
+import { renderLabel, paintBitmap, MIN_WIDTH_DOTS } from '../lib/label/renderLabel';
+import { isIOS } from '../lib/printer/p50Ble';
+import { DOTS_PER_MM, placeOnHead } from '../lib/printer/bitmap';
+import { MIN_DENSITY, MAX_DENSITY } from '../lib/printer/p50Protocol';
+import { PRINTERS, printerById } from '../lib/printer/printers';
 import { notify } from '../lib/toast';
 
 const SETTINGS_KEY = 'ps_print_settings';
-/**
- * 뒤 여백 기본값. 인쇄가 끝난 자리(헤드)에서 절취 칼날까지 용지를 더 내보내는 길이.
- * 실물로 맞춰야 하는 값이라 설정에서 바꿀 수 있게 둔다.
- */
-const DEFAULT_SETTINGS = { density: DEFAULT_DENSITY, feedMm: 12 };
 
+/**
+ * 저장된 설정: { printer: 'p50', p50: { density, feedMm, widthMm, align }, bixolon: { … } }
+ * 진하기·뒤 여백·인쇄 폭은 프린터와 용지마다 달라서 프린터별로 따로 둔다.
+ *   feedMm  = 인쇄가 끝난 자리(헤드)에서 절취 칼날까지 용지를 더 내보내는 길이
+ *   widthMm = 인쇄 폭. 헤드(48mm)보다 좁은 용지를 쓸 때 줄인다
+ * 모두 실물로 맞춰야 하는 값이라 설정에서 바꿀 수 있게 둔다.
+ */
 function loadSettings() {
-  try {
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') };
-  } catch {
-    return { ...DEFAULT_SETTINGS };
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') ?? {}; } catch { /* 기본값으로 */ }
+  const out = { printer: printerById(saved.printer).id };
+  for (const p of PRINTERS) out[p.id] = { ...p.defaults, ...(saved[p.id] ?? {}) };
+  // 프린터가 P50 하나뿐일 때 저장한 값 (진하기·뒤 여백이 바로 아래에 있었다)
+  if (saved.p50 == null) {
+    if (saved.density != null) out.p50.density = saved.density;
+    if (saved.feedMm != null) out.p50.feedMm = saved.feedMm;
   }
+  return out;
 }
 
+const ALIGN_LABEL = { left: '왼쪽', center: '가운데', right: '오른쪽' };
+
 /** 브라우저 오류 → 사용자가 할 수 있는 일을 알려주는 문장 */
-function explainError(e) {
+function explainError(e, link) {
+  const serial = link === 'serial';
   if (e?.name === 'AbortError') return '인쇄를 취소했습니다';
   if (e?.name === 'NotFoundError') {
-    return '프린터를 선택하지 않았습니다. 목록이 비어 있었다면 프린터 전원을 켜고, 그래도 안 보이면 아래 "모든 기기 보기"로 찾아 주세요.';
+    return serial
+      ? '프린터를 선택하지 않았습니다. 목록에 프린터가 없으면 휴대폰의 블루투스 설정에서 프린터를 먼저 등록(페어링)한 뒤 다시 시도해 주세요.'
+      : '프린터를 선택하지 않았습니다. 목록이 비어 있었다면 프린터 전원을 켜고, 그래도 안 보이면 아래 "모든 기기 보기"로 찾아 주세요.';
   }
-  if (e?.name === 'SecurityError') return '블루투스 권한이 막혀 있습니다. 브라우저의 사이트 설정에서 블루투스를 허용해 주세요.';
-  if (e?.name === 'NetworkError') return '프린터와 연결이 끊겼습니다. 전원이 켜져 있는지, 다른 휴대폰이 연결 중이 아닌지 확인한 뒤 다시 시도해 주세요.';
+  if (e?.name === 'SecurityError') {
+    return serial
+      ? '프린터 연결 권한이 막혀 있습니다. 브라우저의 사이트 설정에서 시리얼 포트를 허용해 주세요.'
+      : '블루투스 권한이 막혀 있습니다. 브라우저의 사이트 설정에서 블루투스를 허용해 주세요.';
+  }
+  if (e?.name === 'NetworkError') return '프린터와 연결하지 못했거나 연결이 끊겼습니다. 전원이 켜져 있는지, 다른 휴대폰이 연결 중이 아닌지 확인한 뒤 다시 시도해 주세요.';
   return e?.message ?? '알 수 없는 오류';
 }
 
 /**
- * 라벨 인쇄 — 미리보기 + P50 블루투스 인쇄
+ * 라벨 인쇄 — 미리보기 + 블루투스 인쇄 (프린터 종류는 lib/printer/printers.js)
  *   미리보기는 프린터로 나갈 흑백 그림 그대로다 (영수증처럼 아래로 길어진다).
  */
 export default function PrintLabelModal({ analysis, checks, onClose }) {
@@ -47,18 +62,43 @@ export default function PrintLabelModal({ analysis, checks, onClose }) {
   const [progress, setProgress] = useState(0);
   const [error, setError]     = useState(null);
   const [warning, setWarning] = useState(null);
+  const type    = printerById(settings.printer);
+  const printer = type.driver;
+  const cfg     = settings[type.id];
   const [deviceName, setDeviceName] = useState(printer.deviceName);
   const canvasRef = useRef(null);
   const abortRef  = useRef(null);
 
-  const support = useMemo(bluetoothSupport, []);
+  const support = useMemo(() => type.support(), [type]);
   const busy = phase !== 'idle';
 
-  const update = (patch) => setSettings(prev => {
-    const next = { ...prev, ...patch };
+  const save = (next) => {
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(next)); } catch { /* 저장 못 해도 인쇄는 된다 */ }
     return next;
-  });
+  };
+  /** 지금 고른 프린터의 설정을 바꾼다 */
+  const update = (patch) => setSettings(prev => save({
+    ...prev,
+    [prev.printer]: { ...prev[prev.printer], ...patch },
+  }));
+  const choosePrinter = (id) => {
+    setError(null);
+    setWarning(null);
+    setSettings(prev => save({ ...prev, printer: printerById(id).id }));
+  };
+
+  // 프린터 종류가 바뀌면 그 프린터의 연결 상태를 보여준다. 전에 허용해 둔 프린터는 다시 잡는다.
+  useEffect(() => {
+    let alive = true;
+    setDeviceName(printer.deviceName);
+    if (support === 'ok' && printer.restore) {
+      printer.restore().then(() => { if (alive) setDeviceName(printer.deviceName); });
+    }
+    return () => { alive = false; };
+  }, [printer, support]);
+
+  // 인쇄 폭 (mm → dots). 입력 중에는 빈 값·범위 밖 값이 올 수 있어 여기서 맞춘다.
+  const widthDots = Math.max(MIN_WIDTH_DOTS, Math.min(type.headDots, Math.round((Number(cfg.widthMm) || 0) * DOTS_PER_MM) || type.headDots));
 
   const data = useMemo(
     () => buildLabelData(analysis, checks, { onlyUnchecked }),
@@ -69,7 +109,7 @@ export default function PrintLabelModal({ analysis, checks, onClose }) {
   // 미리보기 = 실제로 보낼 비트맵
   useEffect(() => {
     try {
-      const rendered = renderLabel(data);
+      const rendered = renderLabel(data, { widthDots });
       setLabel(rendered);
       if (canvasRef.current) paintBitmap(canvasRef.current, rendered.bitmap);
     } catch (e) {
@@ -77,14 +117,15 @@ export default function PrintLabelModal({ analysis, checks, onClose }) {
       setLabel(null);
       setError('라벨을 그리지 못했습니다');
     }
-  }, [data]);
+  }, [data, widthDots]);
 
   // 창을 닫으면 진행 중인 인쇄를 멈춘다
   useEffect(() => () => abortRef.current?.abort(), []);
 
-  const feedDots  = Math.round(Math.max(0, Number(settings.feedMm) || 0) * DOTS_PER_MM);
+  const feedDots  = Math.round(Math.max(0, Number(cfg.feedMm) || 0) * DOTS_PER_MM);
   const totalMm   = label ? Math.round(label.lengthMm + feedDots / DOTS_PER_MM) : 0;
-  const estSec    = label ? Math.ceil((label.bitmap.heightDots + feedDots) / PRINT_ROWS_PER_SECOND) : 0;
+  const estSec    = label && type.rowsPerSecond ? Math.ceil((label.bitmap.heightDots + feedDots) / type.rowsPerSecond) : null;
+  const narrow    = widthDots < type.headDots;   // 헤드보다 좁게 찍는 중 → 어느 쪽에 붙일지 고를 수 있다
 
   const handlePrint = async ({ acceptAll = false, rechoose = false } = {}) => {
     if (!label || busy) return;
@@ -102,9 +143,10 @@ export default function PrintLabelModal({ analysis, checks, onClose }) {
         setDeviceName(printer.deviceName);
       }
       setPhase('connecting');
-      const { acknowledged } = await printer.print(label.bitmap, {
+      // 프린터는 항상 헤드 폭 한 줄을 받는다 → 좁게 그린 라벨은 여백을 붙여 자리를 잡는다
+      const { acknowledged } = await printer.print(placeOnHead(label.bitmap, type.headDots, cfg.align), {
         paper: 'continuous',
-        density: settings.density,
+        density: cfg.density,
         copies,
         feedAfterDots: feedDots,
         signal: abort.signal,
@@ -114,14 +156,14 @@ export default function PrintLabelModal({ analysis, checks, onClose }) {
         },
       });
       if (acknowledged) {
-        notify('라벨을 인쇄했습니다', 'info');
+        notify(type.doneText, 'info');
         onClose();
         return;
       }
       setWarning('프린터가 완료 신호를 보내지 않았습니다. 라벨이 끝까지 나왔는지 확인해 주세요. 흐리거나 중간에 끊겼다면 배터리를 먼저 확인하세요.');
     } catch (e) {
       console.error('인쇄 오류', e);
-      setError(explainError(e));
+      setError(explainError(e, type.link));
     } finally {
       abortRef.current = null;
       setPhase('idle');
@@ -167,18 +209,18 @@ export default function PrintLabelModal({ analysis, checks, onClose }) {
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          {/* 미리보기 — 길면 아래로 민다. 폭 240px = 실제(48mm)보다 조금 크게 */}
+          {/* 미리보기 — 길면 아래로 민다. 1mm = 5px (실제보다 조금 크게) */}
           <div className="space-y-1.5">
             <div className="max-h-[46vh] overflow-y-auto rounded-lg border border-slate-200 bg-slate-100 p-3">
               <canvas
                 ref={canvasRef}
                 className="block mx-auto bg-white shadow-sm"
-                style={{ width: 240, height: 'auto' }}
+                style={{ width: (widthDots / DOTS_PER_MM) * 5, height: 'auto' }}
               />
             </div>
             <p className="text-xs text-slate-400">
               {label
-                ? `폭 48mm × 길이 ${totalMm}mm (뒤 여백 포함) · 약 ${estSec}초${copies > 1 ? ` × ${copies}장` : ''}`
+                ? `폭 ${Math.round(widthDots / DOTS_PER_MM)}mm × 길이 ${totalMm}mm (뒤 여백 포함)${estSec != null ? ` · 약 ${estSec}초` : ''}${copies > 1 ? ` × ${copies}장` : ''}`
                 : '미리보기를 만드는 중...'}
             </p>
           </div>
@@ -210,21 +252,64 @@ export default function PrintLabelModal({ analysis, checks, onClose }) {
             </div>
           </div>
 
-          {/* 프린터 설정 — 한 번 맞추면 잘 안 건드린다 */}
+          {/* 프린터 종류 */}
+          <label className="flex items-center gap-2 text-sm text-slate-700">
+            <span className="flex-shrink-0">프린터</span>
+            <select
+              value={type.id}
+              onChange={e => choosePrinter(e.target.value)}
+              disabled={busy}
+              className="border border-slate-200 rounded-lg px-2 py-1.5 text-sm bg-white disabled:opacity-40"
+            >
+              {PRINTERS.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+            </select>
+          </label>
+
+          {/* 프린터 설정 — 한 번 맞추면 잘 안 건드린다 (프린터 종류마다 따로 저장) */}
           <details className="text-sm text-slate-600">
             <summary className="cursor-pointer text-xs text-slate-400 hover:text-slate-600 select-none">프린터 설정</summary>
             <div className="mt-3 space-y-3">
-              <label className="flex items-center gap-3">
-                <span className="w-20 flex-shrink-0 text-xs">진하기 {settings.density}</span>
-                <input
-                  type="range"
-                  min={MIN_DENSITY}
-                  max={MAX_DENSITY}
-                  value={settings.density}
-                  onChange={e => update({ density: Number(e.target.value) })}
-                  className="flex-1 accent-emerald-600"
-                />
-              </label>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <label className="flex items-center gap-3">
+                  <span className="w-20 flex-shrink-0 text-xs">인쇄 폭(mm)</span>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={MIN_WIDTH_DOTS / DOTS_PER_MM}
+                    max={type.headDots / DOTS_PER_MM}
+                    value={cfg.widthMm}
+                    onChange={e => update({ widthMm: e.target.value === '' ? '' : Number(e.target.value) || 0 })}
+                    onBlur={() => update({ widthMm: Math.round(widthDots / DOTS_PER_MM) })}
+                    className="w-20 border border-slate-200 rounded-lg px-2 py-1 text-center"
+                  />
+                </label>
+                {narrow && (
+                  <select
+                    value={cfg.align}
+                    onChange={e => update({ align: e.target.value })}
+                    aria-label="좁은 용지의 위치"
+                    className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white"
+                  >
+                    {Object.entries(ALIGN_LABEL).map(([v, l]) => <option key={v} value={v}>{l}에 맞춤</option>)}
+                  </select>
+                )}
+                <span className="text-xs text-slate-400">
+                  {MIN_WIDTH_DOTS / DOTS_PER_MM}~{type.headDots / DOTS_PER_MM}mm · 용지가 좁아 양옆이 잘리면 줄이세요
+                </span>
+              </div>
+              {type.hasDensity && (
+                <label className="flex items-center gap-3">
+                  <span className="w-20 flex-shrink-0 text-xs">진하기 {cfg.density}</span>
+                  <input
+                    type="range"
+                    min={MIN_DENSITY}
+                    max={MAX_DENSITY}
+                    value={cfg.density}
+                    onChange={e => update({ density: Number(e.target.value) })}
+                    className="flex-1 accent-emerald-600"
+                  />
+                </label>
+              )}
               <label className="flex items-center gap-3">
                 <span className="w-20 flex-shrink-0 text-xs">뒤 여백(mm)</span>
                 <input
@@ -232,7 +317,7 @@ export default function PrintLabelModal({ analysis, checks, onClose }) {
                   inputMode="numeric"
                   min="0"
                   max="60"
-                  value={settings.feedMm}
+                  value={cfg.feedMm}
                   onChange={e => update({ feedMm: e.target.value === '' ? '' : Math.max(0, Math.min(60, Number(e.target.value) || 0)) })}
                   className="w-20 border border-slate-200 rounded-lg px-2 py-1 text-center"
                 />
@@ -254,11 +339,27 @@ export default function PrintLabelModal({ analysis, checks, onClose }) {
             </div>
           </details>
 
+          {/* Bixolon: 처음 한 번은 휴대폰 설정에서 등록해야 목록에 뜬다 */}
+          {support === 'ok' && type.link === 'serial' && !deviceName && (
+            <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+              처음 쓸 때는 휴대폰의 블루투스 설정에서 프린터를 먼저 등록(페어링)해 주세요. 그 뒤 "연결 후 인쇄"를 누르면 목록에 나옵니다.
+            </p>
+          )}
+
           {/* 이 브라우저에서 블루투스 인쇄가 안 될 때 */}
           {support !== 'ok' && (
             <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2.5 space-y-1">
               {support === 'insecure' ? (
                 <p>블루투스 인쇄는 https 주소에서만 됩니다.</p>
+              ) : type.link === 'serial' ? (
+                isIOS() ? (
+                  <>
+                    <p className="font-medium">아이폰에서는 {type.label} 로 인쇄할 수 없습니다.</p>
+                    <p>이 프린터의 블루투스(클래식)는 아이폰 브라우저에서 쓸 수 없습니다. 안드로이드 휴대폰의 크롬에서 열거나, 아래 "이미지 저장"으로 내보내 주세요.</p>
+                  </>
+                ) : (
+                  <p>이 브라우저는 {type.label} 인쇄를 지원하지 않습니다. 안드로이드 크롬(138 이상)이나 PC 크롬에서 열어 주세요. 크롬이 오래됐다면 업데이트가 필요합니다.</p>
+                )
               ) : isIOS() ? (
                 <>
                   <p className="font-medium">아이폰의 사파리·크롬에서는 블루투스 인쇄가 안 됩니다.</p>

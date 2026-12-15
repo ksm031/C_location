@@ -61,6 +61,25 @@ export function appendBlankRows(bm, rows) {
   return { widthDots: bm.widthDots, heightDots, rowBytes: bm.rowBytes, data };
 }
 
+/**
+ * 헤드 폭에 맞춰 놓는다. 그림이 헤드보다 좁으면 흰 여백을 붙여 헤드 폭으로 만든다.
+ * 프린터는 항상 헤드 폭 전체를 한 줄로 받으므로, 좁은 용지가 헤드의 어느 쪽에 물리는지에 따라
+ * 그림을 왼쪽·가운데·오른쪽에 둔다. 헤드보다 넓은 부분은 오른쪽을 잘라 낸다.
+ *
+ * @param {'left'|'center'|'right'} align
+ */
+export function placeOnHead(bm, headDots, align = 'center') {
+  if (bm.widthDots === headDots) return bm;
+  const out = createBitmap(headDots, bm.heightDots);
+  const room = Math.max(0, headDots - bm.widthDots);
+  const x0 = align === 'left' ? 0 : align === 'right' ? room : room >> 1;
+  const w = Math.min(bm.widthDots, headDots);
+  for (let y = 0; y < bm.heightDots; y++) {
+    for (let x = 0; x < w; x++) if (getDot(bm, x, y)) setDot(out, x0 + x, y);
+  }
+  return out;
+}
+
 /** 미리보기용: 1비트 → RGBA (검정/흰색) */
 export function toRgba(bm) {
   const out = new Uint8ClampedArray(bm.widthDots * bm.heightDots * 4);
