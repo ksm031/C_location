@@ -9,6 +9,9 @@
  *
  * P50 과 다른 점:
  *   - 먼저 휴대폰의 블루투스 설정에서 프린터를 페어링(등록)해 둬야 목록에 뜬다.
+ *   - 안드로이드에서는 크롬 앱에 "근처 기기" 권한이 있어야 페어링된 기기를 읽는다.
+ *     권한 없이 한 번 목록을 읽은 크롬은 빈 목록을 계속 들고 있어서, 권한을 준 뒤
+ *     크롬을 완전히 껐다 켜야 할 수 있다 (크롬 소스로 확인, 실기기로는 미확인).
  *   - 브라우저가 기기 이름을 알려주지 않는다.
  *   - 한 번 허용한 포트는 페이지를 새로 열어도 기억된다 (restore).
  */
@@ -22,6 +25,14 @@ export function serialSupport() {
   if (typeof navigator === 'undefined' || !navigator.serial) return 'unsupported';
   if (typeof window !== 'undefined' && !window.isSecureContext) return 'insecure';
   return 'ok';
+}
+
+/** 페어링된 블루투스 시리얼 프린터만 보여 달라는 요청 */
+export function serialPortRequest() {
+  return {
+    filters: [{ bluetoothServiceClassId: SPP_UUID }],
+    allowedBluetoothServiceClassIds: [SPP_UUID],
+  };
 }
 
 /** 인쇄 후 이만큼 조용하면 포트를 닫는다. 바로 닫으면 아직 안 나간 데이터가 잘릴 수 있다. */
@@ -57,11 +68,17 @@ class EscPosSerial {
 
   /**
    * 프린터 고르기 (브라우저의 포트 선택 창). 버튼을 누른 직후에 불러야 한다.
-   * @param {boolean} acceptAll 블루투스 시리얼만 거르지 않고 모든 포트(USB 포함)를 보여준다
+   *
+   * allowedBluetoothServiceClassIds 를 같이 적는 이유: 크롬은 이 값이 있고 필터가 전부
+   * 블루투스일 때만 "블루투스 전용 요청"으로 보고, 블루투스가 꺼져 있거나 크롬에
+   * 근처 기기 권한이 없을 때 그 안내를 선택 창에 띄운다. 빼면 안내 없이 빈 목록만 나온다.
+   * (chromium: SerialChooserController::IsWirelessSerialPortOnly)
+   *
+   * @param {boolean} acceptAll 블루투스 시리얼만 거르지 않고 USB 포트도 같이 보여준다
    */
   async chooseDevice({ acceptAll = false } = {}) {
     const port = await navigator.serial.requestPort(
-      acceptAll ? {} : { filters: [{ bluetoothServiceClassId: SPP_UUID }] },
+      acceptAll ? {} : serialPortRequest(),
     );
     if (this.#port && this.#port !== port) await this.disconnect();
     this.#port = port;

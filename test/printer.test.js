@@ -298,6 +298,7 @@ test('placeOnHead: 폭이 같으면 그대로, 넓으면 오른쪽을 자른다'
 // ── ESC/POS (Bixolon SPP-R200) ───────────────────────────────────────────────
 
 import { BAND_ROWS, cmdInit, cmdRasterBand, cmdFeedDots, buildEscPosJob, sendEscPosJob } from '../src/lib/printer/escpos.js';
+import { serialPortRequest, SPP_UUID } from '../src/lib/printer/escposSerial.js';
 
 /** 줄마다 다른 값이 들어간 그림 (띠가 섞이면 바로 드러난다) */
 function stripes(widthDots, heightDots) {
@@ -385,4 +386,12 @@ test('ESC/POS 전송: 쓰기 오류는 그대로 올라온다', async () => {
     sendEscPosJob(async () => { throw new Error('포트 끊김'); }, stripes(384, 10)),
     /포트 끊김/,
   );
+});
+
+test('Bixolon 포트 요청: 블루투스 전용으로 보이게 필터와 허용 목록을 같이 보낸다', () => {
+  const req = serialPortRequest();
+  assert.deepEqual(req.filters, [{ bluetoothServiceClassId: SPP_UUID }]);
+  // 이 값이 없으면 안드로이드 크롬이 근처 기기 권한 안내 없이 빈 목록을 띄운다
+  assert.deepEqual(req.allowedBluetoothServiceClassIds, [SPP_UUID]);
+  assert.equal(SPP_UUID, '00001101-0000-1000-8000-00805f9b34fb');
 });

@@ -37,7 +37,10 @@ function explainError(e, link) {
   if (e?.name === 'AbortError') return '인쇄를 취소했습니다';
   if (e?.name === 'NotFoundError') {
     return serial
-      ? '프린터를 선택하지 않았습니다. 목록에 프린터가 없으면 휴대폰의 블루투스 설정에서 프린터를 먼저 등록(페어링)한 뒤 다시 시도해 주세요.'
+      ? '프린터를 선택하지 않았습니다. 목록이 비어 있었다면 순서대로 확인해 주세요.\n'
+        + '① 휴대폰 블루투스 설정의 "등록된 기기"에 프린터가 있는지 (없으면 등록, 비밀번호는 보통 0000)\n'
+        + '② 휴대폰 설정 → 앱 → Chrome → 권한 → "근처 기기"가 허용인지\n'
+        + '③ 둘 다 맞으면 Chrome 을 완전히 종료(최근 앱에서 밀어서 닫기)한 뒤 다시 열기'
       : '프린터를 선택하지 않았습니다. 목록이 비어 있었다면 프린터 전원을 켜고, 그래도 안 보이면 아래 "모든 기기 보기"로 찾아 주세요.';
   }
   if (e?.name === 'SecurityError') {
@@ -342,7 +345,7 @@ export default function PrintLabelModal({ analysis, checks, onClose }) {
           {/* Bixolon: 처음 한 번은 휴대폰 설정에서 등록해야 목록에 뜬다 */}
           {support === 'ok' && type.link === 'serial' && !deviceName && (
             <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
-              처음 쓸 때는 휴대폰의 블루투스 설정에서 프린터를 먼저 등록(페어링)해 주세요. 그 뒤 "연결 후 인쇄"를 누르면 목록에 나옵니다.
+              처음 쓸 때는 휴대폰의 블루투스 설정에서 프린터를 먼저 등록(페어링)해 주세요. 그 뒤 "연결 후 인쇄"를 누르면 목록에 나옵니다. Chrome 이 "근처 기기" 권한을 물으면 허용해 주세요.
             </p>
           )}
 
@@ -386,10 +389,10 @@ export default function PrintLabelModal({ analysis, checks, onClose }) {
           )}
           {error && (
             <div className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 space-y-1">
-              <p>{error}</p>
+              <p className="whitespace-pre-line">{error}</p>
               {support === 'ok' && !busy && (
                 <button onClick={() => handlePrint({ acceptAll: true, rechoose: true })} className="underline font-medium">
-                  모든 기기 보기
+                  {type.link === 'serial' ? 'USB 포함 모든 포트 보기' : '모든 기기 보기'}
                 </button>
               )}
             </div>
