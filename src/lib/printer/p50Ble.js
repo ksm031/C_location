@@ -1,5 +1,5 @@
 /**
- * Web Bluetooth 로 P50 에 연결한다.
+ * Web Bluetooth 로 P50 에 연결한다. (같은 계열인 PeriPage 도 이 연결 코드를 쓴다 → peripageBle.js)
  *
  * 설치하는 것은 없다 — 이 코드는 웹앱에 들어 있고 브라우저 탭 안에서 돈다.
  * 되는 곳: 안드로이드 크롬, PC 크롬/엣지. 아이폰은 사파리·크롬 모두 Web Bluetooth 가
@@ -36,11 +36,27 @@ const withTimeout = (promise, ms, message) => Promise.race([
 const toBytes = (dataView) =>
   new Uint8Array(dataView.buffer.slice(dataView.byteOffset, dataView.byteOffset + dataView.byteLength));
 
-class P50Ble {
+/**
+ * FF00 서비스(FF01 응답 · FF02 쓰기 · FF03 흐름 제어)를 쓰는 프린터의 BLE 연결.
+ * 프린터마다 다른 것은 광고 이름과 인쇄 절차(세션)뿐이다.
+ */
+export class BleLabelPrinter {
   #device = null;
   #session = null;
   #idleTimer = null;
   #busy = false;
+  #namePrefixes;
+  #createSession;
+
+  /**
+   * @param {object} opts
+   * @param {string[]} opts.namePrefixes   선택 창에서 거를 광고 이름 접두어
+   * @param {function} opts.createSession  (port) → { handshake(), print(bitmap, opts), battery?() }
+   */
+  constructor({ namePrefixes, createSession }) {
+    this.#namePrefixes = namePrefixes;
+    this.#createSession = createSession;
+  }
 
   /** 이번 페이지에서 고른 프린터 이름 (없으면 null) */
   get deviceName() { return this.#device?.name ?? null; }
@@ -59,7 +75,7 @@ class P50Ble {
     const device = await navigator.bluetooth.requestDevice(
       acceptAll
         ? { acceptAllDevices: true, optionalServices: [SERVICE_UUID] }
-        : { filters: NAME_PREFIXES.map(namePrefix => ({ namePrefix })), optionalServices: [SERVICE_UUID] },
+        : { filters: this.#namePrefixes.map(namePrefix => ({ namePrefix })), optionalServices: [SERVICE_UUID] },
     );
     if (this.#device && this.#device !== device) this.disconnect();
     this.#device = device;
@@ -96,7 +112,7 @@ class P50Ble {
         });
         await ch.startNotifications();
       } catch (e) {
-        console.warn('P50 알림 채널을 열지 못했습니다', uuid, e);
+        console.warn('프린터 알림 채널을 열지 못했습니다', uuid, e);
       }
     }
 
@@ -113,7 +129,7 @@ class P50Ble {
       onCredits: (fn) => creditHandlers.push(fn),
     };
 
-    const session = new P50Session(port);
+    const session = this.#createSession(port);
     await session.handshake();
     this.#session = session;
     return session;
@@ -122,7 +138,7 @@ class P50Ble {
   /** 배터리 % (모르면 null). 인쇄 중에는 부르지 않는다 */
   async battery() {
     if (this.#busy) return null;
-    try { return await (await this.#open()).battery(); }
+    try { return await (await this.#open()).battery?.() ?? null; }
     catch { return null; }
   }
 
@@ -151,4 +167,7 @@ class P50Ble {
 }
 
 /** 앱 전체에서 프린터 연결은 하나 — 인쇄 창을 닫았다 열어도 다시 고르지 않게 */
-export const printer = new P50Ble();
+export const printer = new BleLabelPrinter({
+  namePrefixes: NAME_PREFIXES,
+  createSession: (port) => new P50Session(port),
+});

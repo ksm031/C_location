@@ -11,7 +11,9 @@
 import { printer as p50, bluetoothSupport } from './p50Ble.js';
 import { bixolon, serialSupport } from './escposSerial.js';
 import { HEAD_WIDTH_DOTS } from './bitmap.js';
-import { PRINT_ROWS_PER_SECOND, DEFAULT_DENSITY } from './p50Protocol.js';
+import { peripage } from './peripageBle.js';
+import { PRINT_ROWS_PER_SECOND, DEFAULT_DENSITY, MIN_DENSITY, MAX_DENSITY } from './p50Protocol.js';
+import * as PP from './peripageProtocol.js';
 
 export const PRINTERS = [
   {
@@ -22,9 +24,21 @@ export const PRINTERS = [
     support: bluetoothSupport,
     headDots: HEAD_WIDTH_DOTS,
     rowsPerSecond: PRINT_ROWS_PER_SECOND,
-    hasDensity: true,
+    density: { min: MIN_DENSITY, max: MAX_DENSITY },
     defaults: { density: DEFAULT_DENSITY, feedMm: 12, widthMm: 48, align: 'center' },
     doneText: '라벨을 인쇄했습니다',
+  },
+  {
+    id: 'peripage',
+    label: 'PeriPage A6',
+    link: 'ble',                       // P50 과 같은 계열 — 블루투스 LE (Web Bluetooth)
+    driver: peripage,
+    support: bluetoothSupport,
+    headDots: 384,                     // 203dpi · 인쇄 폭 48mm (A6+ 304dpi 는 지원하지 않는다)
+    rowsPerSecond: null,               // 실측한 속도 값이 없다 → 시간 표시 생략
+    density: { min: PP.MIN_DENSITY, max: PP.MAX_DENSITY, labels: PP.DENSITY_LABELS },
+    defaults: { density: PP.DEFAULT_DENSITY, feedMm: 12, widthMm: 48, align: 'center' },
+    doneText: '라벨을 프린터로 보냈습니다',   // 프린터의 응답은 "다 받았다"까지만 알려준다
   },
   {
     id: 'bixolon',
@@ -34,7 +48,7 @@ export const PRINTERS = [
     support: serialSupport,
     headDots: 384,                     // 2인치 · 203dpi · 인쇄 폭 48mm
     rowsPerSecond: null,               // 완료 신호도, 믿을 만한 속도 값도 없다 → 시간 표시 생략
-    hasDensity: false,
+    density: null,
     defaults: { feedMm: 12, widthMm: 48, align: 'center' },
     doneText: '라벨을 프린터로 보냈습니다',
   },

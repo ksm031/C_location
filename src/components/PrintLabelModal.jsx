@@ -3,14 +3,13 @@ import { buildLabelData } from '../lib/label/labelData';
 import { renderLabel, paintBitmap, MIN_WIDTH_DOTS } from '../lib/label/renderLabel';
 import { isIOS } from '../lib/printer/p50Ble';
 import { DOTS_PER_MM, placeOnHead } from '../lib/printer/bitmap';
-import { MIN_DENSITY, MAX_DENSITY } from '../lib/printer/p50Protocol';
 import { PRINTERS, printerById } from '../lib/printer/printers';
 import { notify } from '../lib/toast';
 
 const SETTINGS_KEY = 'ps_print_settings';
 
 /**
- * 저장된 설정: { printer: 'p50', p50: { density, feedMm, widthMm, align }, bixolon: { … } }
+ * 저장된 설정: { printer: 'p50', p50: { density, feedMm, widthMm, align }, peripage: { … }, bixolon: { … } }
  * 진하기·뒤 여백·인쇄 폭은 프린터와 용지마다 달라서 프린터별로 따로 둔다.
  *   feedMm  = 인쇄가 끝난 자리(헤드)에서 절취 칼날까지 용지를 더 내보내는 길이
  *   widthMm = 인쇄 폭. 헤드(48mm)보다 좁은 용지를 쓸 때 줄인다
@@ -300,13 +299,13 @@ export default function PrintLabelModal({ analysis, checks, onClose }) {
                   {MIN_WIDTH_DOTS / DOTS_PER_MM}~{type.headDots / DOTS_PER_MM}mm · 용지가 좁아 양옆이 잘리면 줄이세요
                 </span>
               </div>
-              {type.hasDensity && (
+              {type.density && (
                 <label className="flex items-center gap-3">
-                  <span className="w-20 flex-shrink-0 text-xs">진하기 {cfg.density}</span>
+                  <span className="w-20 flex-shrink-0 text-xs">진하기 {type.density.labels?.[cfg.density] ?? cfg.density}</span>
                   <input
                     type="range"
-                    min={MIN_DENSITY}
-                    max={MAX_DENSITY}
+                    min={type.density.min}
+                    max={type.density.max}
                     value={cfg.density}
                     onChange={e => update({ density: Number(e.target.value) })}
                     className="flex-1 accent-emerald-600"

@@ -29,13 +29,38 @@ export class CreditWindow {
   #credits = 0;
   #seen = false;
   #waiters = [];
+  #parse;
+  #delayWithMs;
+  #delayWithoutMs;
+
+  /**
+   * @param {object} opts
+   * @param {function} opts.parse  알림 바이트 → { add: n } | { set: n } | null (프린터마다 다르다)
+   * @param {number} opts.delayWithCreditsMs     크레딧이 오는 중일 때 쓰기 사이 간격
+   * @param {number} opts.delayWithoutCreditsMs  크레딧을 한 번도 못 봤을 때의 간격
+   */
+  constructor({
+    parse = readGrant,
+    delayWithCreditsMs = DELAY_WITH_CREDITS_MS,
+    delayWithoutCreditsMs = DELAY_WITHOUT_CREDITS_MS,
+  } = {}) {
+    this.#parse = parse;
+    this.#delayWithMs = delayWithCreditsMs;
+    this.#delayWithoutMs = delayWithoutCreditsMs;
+  }
 
   get seen() { return this.#seen; }
-  get delayMs() { return this.#seen ? DELAY_WITH_CREDITS_MS : DELAY_WITHOUT_CREDITS_MS; }
+  get delayMs() { return this.#seen ? this.#delayWithMs : this.#delayWithoutMs; }
 
   onNotify(bytes) {
-    const grant = readGrant(bytes);
-    if (!grant) return;
+    const grant = this.#parse(bytes);
+    if (grant) this.#apply(grant);
+  }
+
+  /** 알림을 놓쳤을 때 쓰는 가정값: n 개가 더 있다고 친다 */
+  assume(n) { this.#apply({ add: n }); }
+
+  #apply(grant) {
     this.#seen = true;
     if ('set' in grant) this.#credits = grant.set;
     else this.#credits += grant.add;
