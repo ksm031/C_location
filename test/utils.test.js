@@ -139,3 +139,12 @@ test('stockQtyText: 수량과 부족/남음 구분', () => {
   assert.equal(stockQtyText({ sys_qty: null }), '');
   assert.equal(stockQtyText(undefined), '');
 });
+
+test('extractLocationCodes: 셀 번호가 1~2자리인 로케이션도 인식한다', () => {
+  assert.deepEqual(
+    extractLocationCodes('66-41F6-42-306, 66-03CS1-38-101, 66-03C6-79-1, 66-03C6-80-1'),
+    ['66-41F6-42-306', '66-03CS1-38-101', '66-03C6-79-1', '66-03C6-80-1'],
+  );
+  // 토트 바코드는 여전히 제외 (셀이 2자리여도)
+  assert.deepEqual(extractLocationCodes('66-RCRT60-25-67'), []);
+});
