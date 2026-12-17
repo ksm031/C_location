@@ -9,7 +9,7 @@ import { notify } from '../lib/toast';
 const SETTINGS_KEY = 'ps_print_settings';
 
 /**
- * 저장된 설정: { printer: 'p50', p50: { density, feedMm, widthMm, align }, peripage: { … } }
+ * 저장된 설정: { printer: 'p50', p50: { density, feedMm, widthMm, align }, peripage: { … }, bixolon: { … } }
  * 진하기·뒤 여백·인쇄 폭은 프린터와 용지마다 달라서 프린터별로 따로 둔다.
  *   feedMm  = 인쇄가 끝난 자리(헤드)에서 절취 칼날까지 용지를 더 내보내는 길이
  *   widthMm = 인쇄 폭. 헤드(48mm)보다 좁은 용지를 쓸 때 줄인다
@@ -33,11 +33,27 @@ function loadSettings() {
 const ALIGN_LABEL = { left: '왼쪽', center: '가운데', right: '오른쪽' };
 
 /** 브라우저 오류 → 사용자가 할 수 있는 일을 알려주는 문장 */
-function explainError(e) {
+function explainError(e, link) {
+  const serial = link === 'serial';
   if (e?.name === 'AbortError') return '인쇄를 취소했습니다';
-  if (e?.name === 'NotFoundError') return '프린터를 선택하지 않았습니다. 목록이 비어 있었다면 프린터 전원을 켜고, 그래도 안 보이면 아래 "모든 기기 보기"로 찾아 주세요.';
-  if (e?.name === 'SecurityError') return '블루투스 권한이 막혀 있습니다. 브라우저의 사이트 설정에서 블루투스를 허용해 주세요.';
-  if (e?.name === 'NetworkError') return '프린터와 연결하지 못했거나 연결이 끊겼습니다. 전원이 켜져 있는지, 다른 휴대폰이 연결 중이 아닌지 확인한 뒤 다시 시도해 주세요.';
+  if (e?.name === 'NotFoundError') {
+    return serial
+      ? '프린터를 선택하지 않았습니다. 목록이 비어 있었다면 순서대로 확인해 주세요.\n'
+        + '① PC 의 블루투스 설정에 프린터가 등록(페어링)돼 있는지 (없으면 추가, 비밀번호는 보통 0000)\n'
+        + '② 프린터 전원이 켜져 있는지\n'
+        + '③ 그래도 안 보이면 아래 "모든 포트 보기"에서 프린터의 COM 포트를 골라 주세요'
+      : '프린터를 선택하지 않았습니다. 목록이 비어 있었다면 프린터 전원을 켜고, 그래도 안 보이면 아래 "모든 기기 보기"로 찾아 주세요.';
+  }
+  if (e?.name === 'SecurityError') {
+    return serial
+      ? '프린터 연결 권한이 막혀 있습니다. 브라우저의 사이트 설정에서 시리얼 포트를 허용해 주세요.'
+      : '블루투스 권한이 막혀 있습니다. 브라우저의 사이트 설정에서 블루투스를 허용해 주세요.';
+  }
+  if (e?.name === 'NetworkError') {
+    return serial
+      ? '프린터와 연결하지 못했거나 연결이 끊겼습니다. 전원이 켜져 있는지, 다른 기기나 프로그램이 이 프린터를 쓰고 있지 않은지 확인한 뒤 다시 시도해 주세요.'
+      : '프린터와 연결하지 못했거나 연결이 끊겼습니다. 전원이 켜져 있는지, 다른 휴대폰이 연결 중이 아닌지 확인한 뒤 다시 시도해 주세요.';
+  }
   return e?.message ?? '알 수 없는 오류';
 }
 
@@ -178,7 +194,7 @@ export default function PrintPanel({
       setWarning('프린터가 완료 신호를 보내지 않았습니다. 라벨이 끝까지 나왔는지 확인해 주세요. 흐리거나 중간에 끊겼다면 배터리를 먼저 확인하세요.');
     } catch (e) {
       console.error('인쇄 오류', e);
-      setError(explainError(e));
+      setError(explainError(e, type.link));
     } finally {
       abortRef.current = null;
       setPhase('idle');
@@ -421,11 +437,25 @@ export default function PrintPanel({
             </div>
           </details>
 
+          {/* Bixolon: 처음 한 번은 PC 블루투스 설정에서 등록해야 목록에 뜬다 */}
+          {support === 'ok' && type.link === 'serial' && !deviceName && (
+            <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+              처음 쓸 때는 PC 의 블루투스 설정에서 프린터를 먼저 등록(페어링)해 주세요. 그 뒤 "연결 후 인쇄"를 누르면 목록에 나옵니다.
+            </p>
+          )}
+
           {/* 이 브라우저에서 블루투스 인쇄가 안 될 때 */}
           {support !== 'ok' && (
             <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2.5 space-y-1">
               {support === 'insecure' ? (
                 <p>블루투스 인쇄는 https 주소에서만 됩니다.</p>
+              ) : support === 'pc-only' ? (
+                <>
+                  <p className="font-medium">{type.label.replace(/\s*\(.*\)$/, '')} 는 PC 에서만 인쇄할 수 있습니다.</p>
+                  <p>PC 의 크롬이나 엣지에서 이 페이지를 열어 주세요. 휴대폰에서는 다른 프린터를 고르거나 아래 "이미지 저장"으로 내보낼 수 있습니다.</p>
+                </>
+              ) : type.link === 'serial' ? (
+                <p>이 브라우저는 {type.label.replace(/\s*\(.*\)$/, '')} 인쇄를 지원하지 않습니다. PC 의 크롬이나 엣지(117 이상)에서 열어 주세요.</p>
               ) : isIOS() ? (
                 <>
                   <p className="font-medium">아이폰의 사파리·크롬에서는 블루투스 인쇄가 안 됩니다.</p>
@@ -455,7 +485,7 @@ export default function PrintPanel({
               <p className="whitespace-pre-line">{error}</p>
               {support === 'ok' && !busy && (
                 <button onClick={() => handlePrint({ acceptAll: true, rechoose: true })} className="underline font-medium">
-                  모든 기기 보기
+                  {type.link === 'serial' ? '모든 포트 보기 (COM · USB 포함)' : '모든 기기 보기'}
                 </button>
               )}
             </div>

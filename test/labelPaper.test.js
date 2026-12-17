@@ -8,6 +8,7 @@ import { planSymbol, BAR_HEIGHT_DOTS } from '../src/lib/label/barcodeSymbol.js';
 import { labelMetrics, MIN_BAR_HEIGHT_DOTS, MAX_BAR_HEIGHT_DOTS } from '../src/lib/label/renderBarcodeLabel.js';
 import { PRINTERS } from '../src/lib/printer/printers.js';
 import { buildJob as buildPeriPageJob } from '../src/lib/printer/peripageProtocol.js';
+import { buildEscPosJob } from '../src/lib/printer/escpos.js';
 import { createBitmap } from '../src/lib/printer/bitmap.js';
 
 const sticker = (over = {}) => ({ ...LABEL_PAPER_DEFAULTS, ...over });
@@ -53,10 +54,18 @@ test('범위를 벗어난 값은 맞추고, 입력 중인 빈 값은 기본값�
   assert.deepEqual([text.heightMm, text.gapMm, text.topMm, text.pageDots, text.feedDots], [40, 2.5, 10, 240, 100]);
 });
 
-test('실제로 보내는 작업의 이동 길이가 스티커 한 칸과 같다 (PeriPage)', () => {
+test('실제로 보내는 작업의 이동 길이가 스티커 한 칸과 같다 (PeriPage · Bixolon)', () => {
   const plan = labelPaperPlan(sticker(), 'pitch');
   const bm = createBitmap(384, plan.pageDots);
   const pitch = (30 + 2) * 8;
+
+  // Bixolon(ESC/POS): 래스터 행 수 + ESC J 이송
+  let rows = 0, feed = 0;
+  for (const chunk of buildEscPosJob(bm, { feedAfterDots: plan.feedDots })) {
+    if (chunk[0] === 0x1d && chunk[1] === 0x76) rows += chunk[6] | (chunk[7] << 8);
+    if (chunk[0] === 0x1b && chunk[1] === 0x4a) for (let i = 0; i < chunk.length; i += 3) feed += chunk[i + 2];
+  }
+  assert.equal(rows + feed, pitch);
 
   // PeriPage: 블록의 행 수 + 꼬리의 ESC J 이송
   const job = buildPeriPageJob(bm, { feedAfterDots: plan.feedDots });
@@ -72,7 +81,7 @@ test('실제로 보내는 작업의 이동 길이가 스티커 한 칸과 같다
 
 test('프린터마다 스티커 용지의 자리 맞춤 방법과 기본 치수가 있다', () => {
   const feed = Object.fromEntries(PRINTERS.map(p => [p.id, p.labelFeed]));
-  assert.deepEqual(feed, { p50: 'sensor', peripage: 'pitch' });
+  assert.deepEqual(feed, { p50: 'sensor', peripage: 'pitch', bixolon: 'pitch' });
   for (const p of PRINTERS) {
     assert.equal(p.defaults.labelHeightMm, 30, `${p.id}: 30mm 스티커가 기본`);
     assert.ok(labelPaperPlan(p.defaults, p.labelFeed).pageDots >= MIN_PRINT_AREA_MM * 8);
