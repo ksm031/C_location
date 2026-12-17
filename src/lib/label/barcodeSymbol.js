@@ -18,6 +18,13 @@ export const barcodeTypeLabel = (id) => BARCODE_TYPES.find(t => t.id === id)?.la
 
 /** 1차원 바코드 좌우에 비워 둬야 하는 여백 (모듈 수, 규격상 최소 10) */
 export const QUIET_MODULES = 10;
+/**
+ * 여백을 줄여서라도 막대를 굵게 찍을 때, 그래도 남겨야 하는 좌우 여백 (dots).
+ * 스티커는 인쇄 폭보다 넓어서(50mm 스티커에 48mm) 가장자리 흰 부분이 여백 노릇을 해 준다.
+ */
+export const TIGHT_QUIET_DOTS = 2;
+/** 좌우 여백이 이보다 좁으면(1.5mm) 스티커가 옆으로 밀릴 때 막대가 잘릴 수 있다고 알린다 */
+const COMFORT_QUIET_DOTS = 12;
 /** 모듈 굵기 (dots). 3 = 0.375mm 가 열전사에서 가장 안정적이고, 1 은 스캐너가 놓치기 쉽다 */
 export const MAX_MODULE_DOTS = 3;
 export const SAFE_MODULE_DOTS = 2;
@@ -63,7 +70,7 @@ export function barcodeModules(value, type) {
  * @param {number} [limits.qrMaxModuleDots]   QR 한 칸의 최대 크기
  * @returns null (값이 비었음)
  *        | { error }                                         이 종류·폭으로는 인쇄할 수 없다
- *        | { kind: '1d', bits, moduleDots, widthDots, heightDots, warning? }
+ *        | { kind: '1d', bits, moduleDots, widthDots, heightDots, quietDots, warning? }
  *        | { kind: 'qr', rows, moduleDots, sizeDots, quietDots }
  *   widthDots/sizeDots 는 여백을 뺀 무늬 크기.
  */
@@ -85,12 +92,26 @@ export function planSymbol(barcode, type, widthDots, { barHeightDots = BAR_HEIGH
   const label = barcodeTypeLabel(type);
   const bits = barcodeModules(value, type);
   if (!bits) return { error: `이 값은 ${label} 로 만들 수 없습니다 (한글 등 담을 수 없는 글자). QR 을 써 주세요.` };
-  const span = bits.length + QUIET_MODULES * 2;
-  const moduleDots = Math.min(MAX_MODULE_DOTS, Math.floor(widthDots / span));
+  // 막대 굵기는 dot 의 정수배만 된다 (1dot 다음은 2dot — 그 사이로 늘리면 막대마다 굵기가 달라져 못 읽는다).
+  // 규격대로 좌우 여백(10모듈)을 두고 들어가는 가장 굵은 것을 고르되, 그게 1dot 뿐이면
+  // 여백을 줄여서라도 2dot 로 찍는다: 가는 막대가 뭉개지는 쪽이 여백이 좁은 쪽보다 스캔에 훨씬 나쁘다.
+  let moduleDots = Math.min(MAX_MODULE_DOTS, Math.floor(widthDots / (bits.length + QUIET_MODULES * 2)));
+  if (moduleDots < SAFE_MODULE_DOTS && bits.length * SAFE_MODULE_DOTS + TIGHT_QUIET_DOTS * 2 <= widthDots) {
+    moduleDots = SAFE_MODULE_DOTS;
+  }
   if (moduleDots < 1) return { error: `값이 너무 길어 ${label} 로는 이 인쇄 폭에 들어가지 않습니다. QR 을 쓰거나 값을 줄여 주세요.` };
-  const plan = { kind: '1d', bits, moduleDots, widthDots: bits.length * moduleDots, heightDots: Math.max(1, Math.round(barHeightDots)) };
+  const barsDots = bits.length * moduleDots;
+  const quietDots = Math.floor((widthDots - barsDots) / 2);
+  const plan = { kind: '1d', bits, moduleDots, widthDots: barsDots, quietDots, heightDots: Math.max(1, Math.round(barHeightDots)) };
   if (moduleDots < SAFE_MODULE_DOTS) {
-    plan.warning = '값이 길어 막대가 가장 가늘게(0.125mm) 찍힙니다. 스캐너가 못 읽을 수 있으니 QR 을 권장합니다.';
+    // 다른 종류로 바꾸면 굵게 찍을 수 있는지 알려준다 (CODE 93 이 같은 값을 더 짧게 담는 경우가 많다)
+    const other = BARCODE_TYPES.find(t => t.id !== type && t.id !== 'qr');
+    const otherBits = other ? barcodeModules(value, other.id) : null;
+    const otherFits = otherBits && otherBits.length * SAFE_MODULE_DOTS + TIGHT_QUIET_DOTS * 2 <= widthDots;
+    plan.warning = `값이 길어 막대가 가장 가늘게(0.125mm) 찍힙니다. ${label} 로는 이 폭에서 더 굵게 찍을 자리가 없습니다. `
+      + (otherFits ? `${other.label} 으로 바꾸면 두 배 굵게 찍을 수 있고, QR 이 가장 안전합니다.` : '스캐너가 못 읽을 수 있으니 QR 을 권장합니다.');
+  } else if (quietDots < COMFORT_QUIET_DOTS) {
+    plan.warning = `막대를 굵게 찍으려고 양옆 여백을 ${(quietDots / 8).toFixed(2).replace(/\.?0+$/, '')}mm 로 줄였습니다. 스티커가 옆으로 밀려 막대가 잘리거나 스캐너가 못 읽으면 QR 을 써 주세요.`;
   }
   return plan;
 }

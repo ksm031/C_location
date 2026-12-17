@@ -114,3 +114,40 @@ test('바코드를 만들 수 없으면 그리지 않고 이유를 돌려준다'
   assert.match(out.error, /QR/);
   assert.equal(out.bitmap, undefined);
 });
+
+test('크기 정하기: 1 dot 뿐이면 좌우 여백을 줄여서라도 2 dots 로 찍는다', () => {
+  // 규격 여백(10모듈)으로는 396 dots 가 필요해 1 dot 였던 값 — 여백을 1.75mm 로 줄이면 2 dots 가 들어간다
+  const mixed = planSymbol('LE4R001BWH265', 'code128', W);
+  assert.equal(mixed.bits.length, 178);
+  assert.equal(mixed.moduleDots, 2);
+  assert.equal(mixed.quietDots, 14);
+  assert.equal(mixed.warning, undefined, '여백이 1.5mm 이상이면 알리지 않는다');
+
+  // 토트 바코드: CODE 128 은 막대만 444 dots 라 2 dots 가 안 된다 → 1 dot, CODE 93 을 권한다
+  const tote128 = planSymbol('66-RCRT0AR-26-361', 'code128', W);
+  assert.equal(tote128.moduleDots, 1);
+  assert.match(tote128.warning, /CODE 93/);
+  assert.match(tote128.warning, /QR/);
+  // CODE 93 은 막대 380 dots → 여백 2 dots 씩 남기고 딱 들어간다. 여백이 좁다고 알린다
+  const tote93 = planSymbol('66-RCRT0AR-26-361', 'code93', W);
+  assert.equal(tote93.moduleDots, 2);
+  assert.equal(tote93.widthDots, 380);
+  assert.equal(tote93.quietDots, 2);
+  assert.match(tote93.warning, /여백/);
+
+  // 규격 여백으로 2 dots 가 되는 값은 그대로다 (여백을 줄여 3 dots 로 키우지 않는다)
+  const ean = planSymbol('8801234567890', 'code128', W);
+  assert.equal(ean.moduleDots, 2);
+  assert.ok(ean.quietDots >= QUIET_MODULES * 2);
+  // 어떤 경우에도 막대는 인쇄 폭 안에 들어간다
+  for (const v of ['LE4R001BWH265', '66-RCRT0AR-26-361', 'CDJ-DS- LS007-M', '8801234567890']) {
+    for (const t of ['code128', 'code93']) {
+      for (const w of [200, 300, 384]) {
+        const p = planSymbol(v, t, w);
+        if (p.error) continue;
+        assert.ok(p.widthDots + p.quietDots * 2 <= w, `${v} ${t} ${w}`);
+        assert.ok(p.quietDots >= 2 || p.moduleDots === 1, `${v} ${t} ${w}`);
+      }
+    }
+  }
+});
