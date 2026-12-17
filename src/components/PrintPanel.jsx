@@ -172,11 +172,13 @@ export default function PrintPanel({
     if (ok && canvasRef.current) paintBitmap(canvasRef.current, rendered.bitmap);
   }, [render, widthDots, pageDots, pageTopDots]);
 
-  // 멈춰 둔 대기열은 그때의 프린터·용지 치수로 만든 그림이다 → 그 조건이 바뀌면 버린다
+  // 멈춰 둔 대기열은 그때의 프린터·용지 치수로 만든 그림이다 → 그 조건이 바뀌면 버린다.
+  // 한 가지만 찍는 화면(직접 입력)은 대기열에 상품 이름이 없어서, 내용을 고치면 무엇이 남았는지 알 수 없다 → 같이 버린다
+  const singleRender = batch ? null : render;
   useEffect(() => {
     spoolWorkRef.current = null;
     setSpool(prev => (prev?.stopped ? null : prev));
-  }, [type.id, widthDots, pageDots, pageTopDots, labelFeed]);
+  }, [type.id, widthDots, pageDots, pageTopDots, labelFeed, singleRender]);
   const dropSpool = () => { spoolWorkRef.current = null; setSpool(null); setError(null); setWarning(null); };
 
   // 창을 닫으면 진행 중인 인쇄를 멈춘다
