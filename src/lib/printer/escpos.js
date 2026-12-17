@@ -86,8 +86,8 @@ export function buildEscPosJob(bitmap, { feedAfterDots = 0, paper = 'continuous'
  * @param {number}      opts.copies
  * @param {number}      opts.feedAfterDots
  * @param {string}      opts.paper        'continuous' | 'gap' (buildEscPosJob 참고)
- * @param {AbortSignal} opts.signal       조각 사이에서만 멈춘다 (명령 중간에 끊지 않는다 —
- *                                        그래서 스티커 한 장은 보내기 시작하면 끝까지 간다)
+ * @param {AbortSignal} opts.signal       장과 장 사이에서만 멈춘다 (보내기 시작한 장은 이송까지 다 보낸다).
+ *                                        이미 프린터로 넘어간 장은 여기서 되돌릴 수 없다
  * @param {function}    opts.onProgress   ({ phase: 'transfer', sent, total, copy })
  */
 export async function sendEscPosJob(write, bitmap, { copies = 1, feedAfterDots = 0, paper = 'continuous', signal, onProgress } = {}) {
@@ -95,9 +95,11 @@ export async function sendEscPosJob(write, bitmap, { copies = 1, feedAfterDots =
   const total = chunks.reduce((n, c) => n + c.length, 0);
   const count = Math.max(1, Math.round(copies) || 1);
   for (let copy = 1; copy <= count; copy++) {
+    // 취소는 장과 장 사이에서만. 한 장을 보내다 말면 그림만 찍히고 뒤 이송(ESC J · FF)이 빠져서
+    // 스티커 위치가 어긋난 채로 남는다.
+    signal?.throwIfAborted();
     let sent = 0;
     for (const chunk of chunks) {
-      signal?.throwIfAborted();
       await write(chunk);
       sent += chunk.length;
       onProgress?.({ phase: 'transfer', sent, total, copy });

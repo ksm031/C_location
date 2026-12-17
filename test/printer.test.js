@@ -383,23 +383,32 @@ test('ESC/POS 전송: 순서대로 다 보내고 진행률을 알린다', async 
   assert.equal(progress.every(p => p.phase === 'transfer' && p.sent <= p.total), true);
 });
 
-test('ESC/POS 전송: 취소는 띠 사이에서만 — 보낸 조각은 모두 완결된 명령', async () => {
-  const bm = stripes(384, BAND_ROWS * 6);
+test('ESC/POS 전송: 취소는 장과 장 사이에서만 — 보내던 장은 이송까지 다 보낸다', async () => {
+  const bm = stripes(384, 240);
+  const sheet = buildEscPosJob(bm, { feedAfterDots: 16, paper: 'gap' });
+  assert.deepEqual(sheet.map(c => c[0]), [0x1b, 0x1d, 0x1b, 0x0c]);
   const abort = new AbortController();
   const written = [];
   await assert.rejects(
     sendEscPosJob(async (b) => {
       written.push(b);
-      if (written.length === 3) abort.abort(new DOMException('취소', 'AbortError'));
-    }, bm, { signal: abort.signal }),
+      // 둘째 장의 그림을 보내는 도중에 취소
+      if (written.length === sheet.length + 2) abort.abort(new DOMException('취소', 'AbortError'));
+    }, bm, { copies: 5, feedAfterDots: 16, paper: 'gap', signal: abort.signal }),
     { name: 'AbortError' },
   );
-  assert.equal(written.length, 3);
-  for (const chunk of written.slice(1)) {
-    const rowBytes = chunk[4] | (chunk[5] << 8);
-    const rows = chunk[6] | (chunk[7] << 8);
-    assert.equal(chunk.length, 8 + rowBytes * rows);
-  }
+  // 둘째 장까지는 끝까지(이송 · FF 포함) 가고, 셋째 장은 시작하지 않는다
+  assert.equal(written.length, sheet.length * 2);
+  assert.deepEqual([...written.at(-1)], [0x0c]);
+});
+
+test('ESC/POS 전송: 시작 전에 취소돼 있으면 아무것도 보내지 않는다', async () => {
+  const written = [];
+  await assert.rejects(
+    sendEscPosJob(async (b) => { written.push(b); }, stripes(384, 10), { signal: AbortSignal.abort(new DOMException('취소', 'AbortError')) }),
+    { name: 'AbortError' },
+  );
+  assert.equal(written.length, 0);
 });
 
 test('ESC/POS 전송: 쓰기 오류는 그대로 올라온다', async () => {
