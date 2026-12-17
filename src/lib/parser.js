@@ -166,10 +166,15 @@ function parseSectionLines(lines) {
     // ③ 토트 내역 섹션 처리 (입고된 전체 상품 목록 → 바코드 매칭 + 입고자)
     if (inToteInbound) {
       if (line.startsWith('SKU ID\t') || line === '조회된 데이터가 없습니다.') continue;
-      if (TOTE_INBOUND_CONT_ROW.test(line)) continue;
+      if (TOTE_INBOUND_CONT_ROW.test(line)) {
+        // 같은 SKU 의 추가 입고 → 바로 앞 상품의 수량에 더한다
+        const last = stockItems[stockItems.length - 1];
+        if (last?.qty != null) last.qty += parseInt(line.split('\t')[2], 10) || 0;
+        continue;
+      }
       const m = TOTE_INBOUND_ROW.exec(line);
       if (m) {
-        stockItems.push({ sku_id: m[1], product_name: m[2], barcode: m[3] });
+        stockItems.push({ sku_id: m[1], product_name: m[2], barcode: m[3], qty: parseInt(m[6], 10) });
         inboundWorkers.push(m[7]);
         continue;
       }

@@ -69,6 +69,9 @@ function explainError(e, link) {
  *        만들 수 없으면 { error }. 값이 바뀔 때만 새 함수가 오도록 useCallback 으로 감싸서 넘긴다.
  *        스티커 용지일 때는 pageDots(그림 높이)도 온다 → 그 높이에 딱 맞춘 그림을 돌려줘야 한다.
  *        pageTopDots = 스티커 맨 위에서 그림이 시작되는 곳까지 (세로 가운데를 스티커 전체 기준으로 잡으라고 준다).
+ * @param {{ key, title, copies, render }[]} [jobs]
+ *        여러 가지 라벨을 한 번에 찍을 때. 주면 인쇄 버튼이 이 목록을 차례로 찍는다 (copies 가 0 인 것은 건너뜀).
+ *        각 render 는 위의 render 와 같은 모양. 이때 render 는 미리보기에만 쓰인다.
  * @param {boolean}   labelPaper  스티커(갭 라벨) 용지에 찍는다 (연속 용지가 아니라). render 가 pageDots 를 지킬 때만 켠다
  * @param {string}    fileName    "이미지 저장" 파일 이름 (확장자 제외)
  * @param {ReactNode} top         미리보기 위에 놓을 것 (입력 칸 등)
@@ -79,7 +82,7 @@ function explainError(e, link) {
  * @param {function}  onClose     주면 "닫기" 버튼을 그린다
  */
 export default function PrintPanel({
-  render, fileName = 'label', top = null, options = null, copies: copiesProp, labelPaper = false,
+  render, jobs, fileName = 'label', top = null, options = null, copies: copiesProp, labelPaper = false,
   emptyText = '인쇄할 내용이 없습니다', onPrinted, onClose,
 }) {
   const [settings, setSettings] = useState(loadSettings);
@@ -89,6 +92,7 @@ export default function PrintPanel({
   const [labelIssue, setLabelIssue] = useState(null); // 라벨을 만들 수 없는 이유
   const [phase, setPhase]     = useState('idle');  // idle | connecting | sending | printing
   const [progress, setProgress] = useState(0);
+  const [batchStep, setBatchStep] = useState(null);   // 여러 가지를 찍는 중: { index, count }
   const [error, setError]     = useState(null);
   const [warning, setWarning] = useState(null);
   const type    = printerById(settings.printer);
@@ -100,6 +104,15 @@ export default function PrintPanel({
 
   const support = useMemo(() => type.support(), [type]);
   const busy = phase !== 'idle';
+
+  // 여러 가지 라벨을 한 번에 찍는 화면이면: 찍을 것(1장 이상)만 추린다
+  const batch = Array.isArray(jobs);
+  const queue = useMemo(
+    () => (batch ? jobs.filter(j => Math.round(Number(j.copies)) > 0).map(j => ({ ...j, copies: Math.round(Number(j.copies)) })) : []),
+    [batch, jobs],
+  );
+  const queueSheets = queue.reduce((n, j) => n + j.copies, 0);
+  const canPrint = batch ? queue.length > 0 : Boolean(label);
 
   const save = (next) => {
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(next)); } catch { /* 저장 못 해도 인쇄는 된다 */ }
@@ -163,12 +176,32 @@ export default function PrintPanel({
   const narrow    = widthDots < type.headDots;   // 헤드보다 좁게 찍는 중 → 어느 쪽에 붙일지 고를 수 있다
 
   const handlePrint = async ({ acceptAll = false, rechoose = false } = {}) => {
-    if (!label || busy) return;
+    if (!canPrint || busy) return;
     setError(null);
     setWarning(null);
     setProgress(0);
+
+    // 찍을 그림을 먼저 다 만든다 — 하나라도 못 만들면 아무것도 찍지 않는다.
+    // (기기 선택 창은 버튼을 누른 직후에만 뜨므로, 여기까지는 기다림(await) 없이 끝내야 한다)
+    let work;
+    try {
+      work = batch
+        ? queue.map(j => ({ title: j.title, copies: j.copies, out: j.render(widthDots, pageDots ?? undefined, pageTopDots) }))
+        : [{ title: '', copies, out: label }];
+    } catch (e) {
+      console.error('라벨 그리기 오류', e);
+      setError('라벨을 그리지 못했습니다');
+      return;
+    }
+    const bad = work.find(w => !w.out?.bitmap);
+    if (bad) {
+      setError(`"${bad.title}" 라벨을 만들 수 없습니다. ${bad.out?.error ?? '인쇄할 내용이 없습니다'}\n이 상품의 수량을 0 으로 두면 나머지는 인쇄할 수 있습니다.`);
+      return;
+    }
+
     const abort = new AbortController();
     abortRef.current = abort;
+    let done = 0;   // 끝까지 보낸 가짓수
     try {
       // 기기 선택 창은 버튼을 누른 직후에만 뜬다 → 다른 await 보다 먼저
       if (rechoose) printer.forget();
@@ -179,17 +212,23 @@ export default function PrintPanel({
       }
       setPhase('connecting');
       // 프린터는 항상 헤드 폭 한 줄을 받는다 → 좁게 그린 라벨은 여백을 붙여 자리를 잡는다
-      const { acknowledged } = await printer.print(placeOnHead(label.bitmap, type.headDots, cfg.align), {
-        paper: sticker?.paper ?? 'continuous',
-        density: cfg.density,
-        copies,
-        feedAfterDots: feedDots,
-        signal: abort.signal,
-        onProgress: ({ phase: p, sent, total }) => {
-          setPhase(p === 'transfer' ? 'sending' : 'printing');
-          setProgress(total > 0 ? sent / total : 0);
-        },
-      });
+      let acknowledged = true;
+      for (const [index, w] of work.entries()) {
+        if (batch) setBatchStep({ index, count: work.length });
+        const result = await printer.print(placeOnHead(w.out.bitmap, type.headDots, cfg.align), {
+          paper: sticker?.paper ?? 'continuous',
+          density: cfg.density,
+          copies: w.copies,
+          feedAfterDots: feedDots,
+          signal: abort.signal,
+          onProgress: ({ phase: p, sent, total }) => {
+            setPhase(p === 'transfer' ? 'sending' : 'printing');
+            setProgress((index + (total > 0 ? sent / total : 0)) / work.length);
+          },
+        });
+        if (!result.acknowledged) acknowledged = false;
+        done = index + 1;
+      }
       if (acknowledged) {
         notify(type.doneText, 'info');
         onPrinted?.();
@@ -198,9 +237,13 @@ export default function PrintPanel({
       setWarning('프린터가 완료 신호를 보내지 않았습니다. 라벨이 끝까지 나왔는지 확인해 주세요. 흐리거나 중간에 끊겼다면 배터리를 먼저 확인하세요.');
     } catch (e) {
       console.error('인쇄 오류', e);
-      setError(explainError(e, type.link));
+      const stoppedAt = batch && work.length > 1
+        ? `${work.length}가지 중 ${done}가지를 보낸 뒤 멈췄습니다 (멈춘 곳: "${work[done]?.title ?? ''}").\n`
+        : '';
+      setError(stoppedAt + explainError(e, type.link));
     } finally {
       abortRef.current = null;
+      setBatchStep(null);
       setPhase('idle');
     }
   };
@@ -231,8 +274,8 @@ export default function PrintPanel({
 
   const phaseText = {
     connecting: '프린터에 연결하는 중...',
-    sending:    `보내는 중 ${Math.round(progress * 100)}%`,
-    printing:   '인쇄하는 중...',
+    sending:    batchStep ? `보내는 중 ${batchStep.index + 1}/${batchStep.count}` : `보내는 중 ${Math.round(progress * 100)}%`,
+    printing:   batchStep ? `인쇄하는 중 ${batchStep.index + 1}/${batchStep.count}` : '인쇄하는 중...',
   }[phase];
 
   return (
@@ -258,7 +301,7 @@ export default function PrintPanel({
             </div>
             {label && (
               <p className="text-xs text-slate-400">
-                {`폭 ${Math.round(widthDots / DOTS_PER_MM)}mm × ${sticker ? `스티커 ${sticker.heightMm}mm${labelFeed === 'pitch' ? ` (틈 ${sticker.gapMm}mm)` : ''}` : `길이 ${totalMm}mm (뒤 여백 포함)`}${estSec != null ? ` · 약 ${estSec}초` : ''}${copies > 1 ? ` × ${copies}장` : ''}`}
+                {`폭 ${Math.round(widthDots / DOTS_PER_MM)}mm × ${sticker ? `스티커 ${sticker.heightMm}mm${labelFeed === 'pitch' ? ` (틈 ${sticker.gapMm}mm)` : ''}` : `길이 ${totalMm}mm (뒤 여백 포함)`}${batch ? ` · 전체 ${queue.length}가지 ${queueSheets}장` : `${estSec != null ? ` · 약 ${estSec}초` : ''}${copies > 1 ? ` × ${copies}장` : ''}`}`}
               </p>
             )}
             {label?.warning && (
@@ -267,10 +310,10 @@ export default function PrintPanel({
           </div>
 
           {/* 인쇄 내용 */}
-          {(options || copiesProp == null) && (
+          {(options || (copiesProp == null && !batch)) && (
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-slate-700">
               {options}
-              {copiesProp == null && (
+              {copiesProp == null && !batch && (
                 <div className="flex items-center gap-2">
                   <span>매수</span>
                   <button
@@ -560,10 +603,10 @@ export default function PrintPanel({
                 )}
                 <button
                   onClick={() => handlePrint()}
-                  disabled={!label || support !== 'ok'}
+                  disabled={!canPrint || support !== 'ok'}
                   className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-sm font-medium rounded-lg transition-colors whitespace-nowrap"
                 >
-                  {deviceName ? '인쇄' : '연결 후 인쇄'}
+                  {deviceName ? '인쇄' : '연결 후 인쇄'}{batch && queueSheets > 0 ? ` (${queueSheets}장)` : ''}
                 </button>
               </>
             )}
