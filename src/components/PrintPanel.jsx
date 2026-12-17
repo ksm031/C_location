@@ -5,6 +5,7 @@ import { DOTS_PER_MM, placeOnHead } from '../lib/printer/bitmap';
 import { PRINTERS, printerById, labelFeedFor } from '../lib/printer/printers';
 import { labelPaperPlan, MIN_LABEL_HEIGHT_MM, MAX_LABEL_HEIGHT_MM, MAX_LABEL_GAP_MM } from '../lib/label/labelPaper';
 import { notify } from '../lib/toast';
+import { explainError } from '../lib/printer/explainError';
 
 const SETTINGS_KEY = 'ps_print_settings';
 
@@ -32,31 +33,6 @@ function loadSettings() {
 }
 
 const ALIGN_LABEL = { left: '왼쪽', center: '가운데', right: '오른쪽' };
-
-/** 브라우저 오류 → 사용자가 할 수 있는 일을 알려주는 문장 */
-function explainError(e, link) {
-  const serial = link === 'serial';
-  if (e?.name === 'AbortError') return '인쇄를 취소했습니다';
-  if (e?.name === 'NotFoundError') {
-    return serial
-      ? '프린터를 선택하지 않았습니다. 목록이 비어 있었다면 순서대로 확인해 주세요.\n'
-        + '① PC 의 블루투스 설정에 프린터가 등록(페어링)돼 있는지 (없으면 추가, 비밀번호는 보통 0000)\n'
-        + '② 프린터 전원이 켜져 있는지\n'
-        + '③ 그래도 안 보이면 아래 "모든 포트 보기"에서 프린터의 COM 포트를 골라 주세요'
-      : '프린터를 선택하지 않았습니다. 목록이 비어 있었다면 프린터 전원을 켜고, 그래도 안 보이면 아래 "모든 기기 보기"로 찾아 주세요.';
-  }
-  if (e?.name === 'SecurityError') {
-    return serial
-      ? '프린터 연결 권한이 막혀 있습니다. 브라우저의 사이트 설정에서 시리얼 포트를 허용해 주세요.'
-      : '블루투스 권한이 막혀 있습니다. 브라우저의 사이트 설정에서 블루투스를 허용해 주세요.';
-  }
-  if (e?.name === 'NetworkError') {
-    return serial
-      ? '프린터와 연결하지 못했거나 연결이 끊겼습니다. 전원이 켜져 있는지, 다른 기기나 프로그램이 이 프린터를 쓰고 있지 않은지 확인한 뒤 다시 시도해 주세요.'
-      : '프린터와 연결하지 못했거나 연결이 끊겼습니다. 전원이 켜져 있는지, 다른 휴대폰이 연결 중이 아닌지 확인한 뒤 다시 시도해 주세요.';
-  }
-  return e?.message ?? '알 수 없는 오류';
-}
 
 /**
  * 인쇄 패널 — 미리보기 + 프린터 고르기 + 블루투스 인쇄 (프린터 종류는 lib/printer/printers.js).
