@@ -64,10 +64,11 @@ function explainError(e, link) {
  *
  * 높이가 정해진 세로 flex 상자 안에 넣는다 (본문은 스크롤, 아래 버튼 줄은 고정).
  *
- * @param {(widthDots: number, pageDots?: number) => object|null} render
+ * @param {(widthDots: number, pageDots?: number, pageTopDots?: number) => object|null} render
  *        인쇄 폭을 받아 { bitmap, lengthMm, warning? } 를 돌려준다. 찍을 내용이 없으면 null,
  *        만들 수 없으면 { error }. 값이 바뀔 때만 새 함수가 오도록 useCallback 으로 감싸서 넘긴다.
  *        스티커 용지일 때는 pageDots(그림 높이)도 온다 → 그 높이에 딱 맞춘 그림을 돌려줘야 한다.
+ *        pageTopDots = 스티커 맨 위에서 그림이 시작되는 곳까지 (세로 가운데를 스티커 전체 기준으로 잡으라고 준다).
  * @param {boolean}   labelPaper  스티커(갭 라벨) 용지에 찍는다 (연속 용지가 아니라). render 가 pageDots 를 지킬 때만 켠다
  * @param {string}    fileName    "이미지 저장" 파일 이름 (확장자 제외)
  * @param {ReactNode} top         미리보기 위에 놓을 것 (입력 칸 등)
@@ -135,12 +136,13 @@ export default function PrintPanel({
     [labelPaper, cfg, labelFeed],
   );
   const pageDots = sticker?.pageDots ?? null;
+  const pageTopDots = sticker?.topDots ?? 0;
 
   // 미리보기 = 실제로 보낼 비트맵
   useEffect(() => {
     let rendered = null;
     try {
-      rendered = render(widthDots, pageDots ?? undefined);
+      rendered = render(widthDots, pageDots ?? undefined, pageTopDots);
     } catch (e) {
       console.error('라벨 그리기 오류', e);
       rendered = { error: '라벨을 그리지 못했습니다' };
@@ -149,7 +151,7 @@ export default function PrintPanel({
     setLabel(ok ? rendered : null);
     setLabelIssue(ok ? null : (rendered?.error ?? null));
     if (ok && canvasRef.current) paintBitmap(canvasRef.current, rendered.bitmap);
-  }, [render, widthDots, pageDots]);
+  }, [render, widthDots, pageDots, pageTopDots]);
 
   // 창을 닫으면 진행 중인 인쇄를 멈춘다
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -412,7 +414,7 @@ export default function PrintPanel({
                     {labelFeed === 'sensor'
                       ? '프린터가 스티커 사이 틈을 감지해 자리를 맞춥니다. 롤을 새로 끼운 뒤 첫 장은 어긋날 수 있습니다.'
                       : labelFeed === 'seek'
-                      ? '인쇄 뒤 프린터가 다음 틈을 찾아 멈춥니다. 내용이 스티커 아래쪽으로 치우쳐 나오면 위 여백을 줄이고(0 까지), 다음 장으로 넘어가면 늘리세요.'
+                      ? '인쇄 뒤 프린터가 다음 틈을 찾아 멈춥니다. 위 여백은 스티커 맨 위에서 인쇄가 시작되는 곳까지의 거리입니다. 0 으로 두고 찍어 보고, 내용이 아래로 밀리거나 다음 장으로 넘어가면 밀린 만큼(mm) 넣으세요.'
                       : '찍을수록 위치가 밀리면 틈을 조정하고, 아래쪽이 잘리면 위 여백을 늘리세요. 위 여백은 절취선에서 헤드까지의 거리라 그만큼 스티커 위쪽이 빕니다.'}
                   </p>
                   {type.labelSeekOption && (

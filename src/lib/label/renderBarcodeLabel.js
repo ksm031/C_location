@@ -9,14 +9,15 @@
  * 모두 가운데 정렬. 비워 둔 칸은 그 줄 없이 위아래가 붙는다.
  * 가로 = 인쇄 폭. 세로 = 정해진 높이(pageDots)에 딱 맞춘다:
  *   막대를 가장 낮게 해도 안 들어가면 글자를 단계별로 줄이고, 그래도 안 되면 상품명을 한 줄로 자른다.
- *   남는 자리는 위아래로 나눈다.
+ *   남는 자리는 위아래로 나눈다 — 기준은 스티커 한 장 전체 (위 여백이 있으면 그만큼 위로 올려 놓는다).
  */
 import {
   PAD_X, PAD_TOP, PAD_BOTTOM, SANS, MONO, font,
   fitText, wrapText, chunkText, drawQr, rasterize, measureHeight, rasterizeFixed, clampWidthDots,
 } from './renderLabel.js';
 import { planSymbol, BAR_HEIGHT_DOTS } from './barcodeSymbol.js';
-import { fitSteps } from './labelPaper.js';
+import { fitSteps, contentTop } from './labelPaper.js';
+import { inkRows, shiftRows } from '../printer/bitmap.js';
 
 /** 스티커 용지의 위아래 여백 (dots). 모서리가 둥글어 끝까지 붙이지 않는다 */
 const PAGE_PAD = 8;
@@ -76,7 +77,7 @@ function drawBars(ctx, bits, x, y, moduleDots, height) {
 /**
  * 라벨 전체를 그리고 끝난 y 를 돌려준다 (높이 재기와 실제 그리기에 같이 쓴다).
  * @param {object} m          labelMetrics() 결과
- * @param {number} top        그리기 시작할 y (스티커 용지에서 세로 가운데로 내릴 때)
+ * @param {number} top        그리기 시작할 y
  * @param {number} nameLines  상품명 줄 수 한도 (1 | 2)
  */
 function paint(ctx, spec, symbol, W, m, top = 0, nameLines = 2) {
@@ -152,11 +153,12 @@ function paint(ctx, spec, symbol, W, m, top = 0, nameLines = 2) {
  * @param {object} opts
  * @param {number} opts.widthDots  인쇄 폭 (dots)
  * @param {number} [opts.pageDots] 그림 높이 (dots). 이 높이에 딱 맞춘 그림이 나온다. 없으면 내용만큼
+ * @param {number} [opts.pageTopDots] 스티커 맨 위에서 그림이 시작되는 곳까지 (dots). 세로 가운데를 스티커 전체 기준으로 잡는다
  * @returns null                                        인쇄할 내용이 없다
  *        | { error }                                   바코드를 만들 수 없거나, 한 장에 다 안 들어간다
  *        | { bitmap, lengthMm, widthMm, warning? }
  */
-export function renderBarcodeLabel(spec, { widthDots, pageDots } = {}) {
+export function renderBarcodeLabel(spec, { widthDots, pageDots, pageTopDots = 0 } = {}) {
   const s = normalizeSpec(spec);
   if (!s.name && !s.barcode && !s.description) return null;
   const W = clampWidthDots(widthDots);
@@ -189,8 +191,15 @@ export function renderBarcodeLabel(spec, { widthDots, pageDots } = {}) {
       symbol.heightDots += grow;
       height += grow;
     }
-    const top = Math.floor((H - height) / 2);
-    const out = rasterizeFixed(W, H, (ctx) => paint(ctx, s, symbol, W, m, top, step.nameLines));
+    // 맨 위에 붙여 그린 뒤, 실제로 찍히는 부분(검은 점)이 스티커의 세로 가운데에 오도록 내린다.
+    // 줄 높이가 아니라 찍힌 모양을 기준으로 해야 눈으로 볼 때 위아래 빈 자리가 같다.
+    // 내릴 수 있는 한도는 남는 자리(H - height)까지 — 위아래 여백과 QR 둘레 여백을 지킨다.
+    const out = rasterizeFixed(W, H, (ctx) => paint(ctx, s, symbol, W, m, 0, step.nameLines));
+    const ink = inkRows(out.bitmap);
+    if (ink) {
+      const target = contentTop(H, Math.max(0, Math.round(pageTopDots) || 0), ink.last - ink.first + 1);
+      out.bitmap = shiftRows(out.bitmap, Math.max(0, Math.min(H - height, target - ink.first)));
+    }
     return symbol?.warning ? { ...out, warning: symbol.warning } : out;
   }
   return { error: '내용이 스티커 한 장에 다 들어가지 않습니다. 바코드 값을 줄이거나 스티커 높이·위 여백 설정을 확인해 주세요.' };

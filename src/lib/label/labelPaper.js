@@ -55,6 +55,7 @@ const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
  * @returns {
  *   paper: 'gap' | 'continuous'   드라이버에 넘길 용지 종류
  *   pageDots   그림 높이 (이 높이에 딱 맞춰 그린다)
+ *   topDots    스티커 맨 위에서 그림이 시작되는 곳까지 (세로 가운데 정렬의 기준을 잡는 데 쓴다)
  *   feedDots   그림 뒤에 더 내보낼 길이
  *   heightMm, gapMm, topMm   범위에 맞춘 값 (topMm 은 sensor 면 0)
  * }
@@ -67,14 +68,30 @@ export function labelPaperPlan(cfg, labelFeed) {
   const gapDots = Math.round(gapMm * DOTS_PER_MM);
 
   if (labelFeed === 'sensor') {
-    return { paper: 'gap', pageDots: heightDots, feedDots: 0, heightMm, gapMm, topMm: 0 };
+    return { paper: 'gap', pageDots: heightDots, topDots: 0, feedDots: 0, heightMm, gapMm, topMm: 0 };
   }
   const topMm = clamp(num(cfg?.labelTopMm, d.labelTopMm), 0, Math.max(0, heightMm - MIN_PRINT_AREA_MM));
   const topDots = Math.round(topMm * DOTS_PER_MM);
   if (labelFeed === 'seek') {
-    return { paper: 'gap', pageDots: heightDots - topDots, feedDots: 0, heightMm, gapMm, topMm };
+    return { paper: 'gap', pageDots: heightDots - topDots, topDots, feedDots: 0, heightMm, gapMm, topMm };
   }
-  return { paper: 'continuous', pageDots: heightDots - topDots, feedDots: gapDots + topDots, heightMm, gapMm, topMm };
+  return { paper: 'continuous', pageDots: heightDots - topDots, topDots, feedDots: gapDots + topDots, heightMm, gapMm, topMm };
+}
+
+/**
+ * 내용을 그림 안의 어디에 둘지 (그림 위에서부터의 dots).
+ *
+ * 가운데 정렬의 기준은 그림(인쇄 영역)이 아니라 **스티커 한 장 전체**다.
+ * 위 여백 때문에 그림이 스티커 아래쪽에만 놓이면, 그림 안에서 가운데로 두면 스티커에서는 아래로 치우친다.
+ * 그래서 스티커 전체의 가운데를 목표로 하되, 찍을 수 없는 위쪽으로는 넘어가지 않게 한다.
+ *
+ * @param {number} pageDots     그림 높이
+ * @param {number} topDots      스티커 맨 위에서 그림이 시작되는 곳까지 (위 여백)
+ * @param {number} contentDots  내용 높이 (pageDots 이하)
+ */
+export function contentTop(pageDots, topDots, contentDots) {
+  const ideal = Math.floor((topDots + pageDots - contentDots) / 2) - topDots;
+  return Math.max(0, Math.min(pageDots - contentDots, ideal));
 }
 
 /** 이 배율 밑으로는 글자가 작아서, 상품명을 두 줄로 두기보다 한 줄로 자르는 쪽을 먼저 시도한다 */

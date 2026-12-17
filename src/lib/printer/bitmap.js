@@ -35,6 +35,32 @@ export function setDot(bm, x, y) {
  * 밝기(Rec.601)가 threshold 미만이고 투명하지 않으면 검정.
  * 글자 가장자리의 회색(안티앨리어싱)이 여기서 흑/백으로 갈린다.
  */
+/** 검은 점이 있는 첫 행과 마지막 행. 빈 그림이면 null */
+export function inkRows(bm) {
+  const { rowBytes, heightDots, data } = bm;
+  const hasInk = (y) => {
+    for (let i = y * rowBytes, end = i + rowBytes; i < end; i++) if (data[i] !== 0) return true;
+    return false;
+  };
+  let first = 0;
+  while (first < heightDots && !hasInk(first)) first++;
+  if (first === heightDots) return null;
+  let last = heightDots - 1;
+  while (!hasInk(last)) last--;
+  return { first, last };
+}
+
+/** 그림을 세로로 옮긴 새 그림 (delta > 0 이면 아래로). 크기는 그대로, 밀려난 행은 버리고 빈 자리는 흰색 */
+export function shiftRows(bm, delta) {
+  const d = Math.round(delta) || 0;
+  const out = createBitmap(bm.widthDots, bm.heightDots);
+  const rows = bm.heightDots - Math.abs(d);
+  if (rows <= 0) return out;
+  const from = Math.max(0, -d) * bm.rowBytes;
+  out.data.set(bm.data.subarray(from, from + rows * bm.rowBytes), Math.max(0, d) * bm.rowBytes);
+  return out;
+}
+
 export function packRgba(rgba, width, height, threshold = 140) {
   const bm = createBitmap(width, height);
   for (let y = 0; y < height; y++) {

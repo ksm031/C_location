@@ -37,7 +37,7 @@ export default function BarcodePrintPage() {
   }, [type]);
 
   const render = useCallback(
-    (widthDots, pageDots) => renderBarcodeLabel({ name, barcode, type, description }, { widthDots, pageDots }),
+    (widthDots, pageDots, pageTopDots) => renderBarcodeLabel({ name, barcode, type, description }, { widthDots, pageDots, pageTopDots }),
     [name, barcode, type, description],
   );
 

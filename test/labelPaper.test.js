@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  labelPaperPlan, fitSteps, LABEL_PAPER_DEFAULTS,
+  labelPaperPlan, fitSteps, contentTop, LABEL_PAPER_DEFAULTS,
   MIN_LABEL_HEIGHT_MM, MAX_LABEL_HEIGHT_MM, MAX_LABEL_GAP_MM, MIN_PRINT_AREA_MM,
 } from '../src/lib/label/labelPaper.js';
 import { planSymbol, BAR_HEIGHT_DOTS } from '../src/lib/label/barcodeSymbol.js';
@@ -21,7 +21,7 @@ test('기본 치수는 50×30mm 스티커, 설정이 없어도 그 값으로 계
 
 test('틈을 감지하는 프린터: 스티커 전체 높이를 그림으로, 이송은 프린터에 맡긴다', () => {
   const plan = labelPaperPlan(sticker(), 'sensor');
-  assert.deepEqual(plan, { paper: 'gap', pageDots: 240, feedDots: 0, heightMm: 30, gapMm: 2, topMm: 0 });
+  assert.deepEqual(plan, { paper: 'gap', pageDots: 240, topDots: 0, feedDots: 0, heightMm: 30, gapMm: 2, topMm: 0 });
 });
 
 test('정해진 길이로 내보내는 프린터: 그림 + 이송 = 스티커 높이 + 틈 (위 여백과 무관)', () => {
@@ -34,7 +34,7 @@ test('정해진 길이로 내보내는 프린터: 그림 + 이송 = 스티커 �
     }
   }
   // 기본값 50×30mm: 위 12mm 는 비우고 18mm 에 찍는다
-  assert.deepEqual(labelPaperPlan(sticker(), 'pitch'), { paper: 'continuous', pageDots: 144, feedDots: 112, heightMm: 30, gapMm: 2, topMm: 12 });
+  assert.deepEqual(labelPaperPlan(sticker(), 'pitch'), { paper: 'continuous', pageDots: 144, topDots: 96, feedDots: 112, heightMm: 30, gapMm: 2, topMm: 12 });
 });
 
 test('범위를 벗어난 값은 맞추고, 입력 중인 빈 값은 기본값으로 본다', () => {
@@ -150,7 +150,7 @@ test('기호 크기 한도: 막대 높이와 QR 한 칸 크기를 줄일 수 있
 });
 
 test('틈 감지(실험): 위 여백은 남기고 이송은 프린터에 맡긴다', () => {
-  assert.deepEqual(labelPaperPlan(sticker(), 'seek'), { paper: 'gap', pageDots: 144, feedDots: 0, heightMm: 30, gapMm: 2, topMm: 12 });
+  assert.deepEqual(labelPaperPlan(sticker(), 'seek'), { paper: 'gap', pageDots: 144, topDots: 96, feedDots: 0, heightMm: 30, gapMm: 2, topMm: 12 });
   // 프린터가 스티커 시작점으로 되돌아가는 것이 확인되면 위 여백 0 → 한 장 전체에 찍는다
   assert.equal(labelPaperPlan(sticker({ labelTopMm: 0 }), 'seek').pageDots, 240);
   // 그림은 어떤 위 여백에서도 스티커 한 장을 넘지 않는다
@@ -183,4 +183,27 @@ test('틈 감지(실험) 작업: 그림 뒤에 고정 이송 없이 FF 하나', 
   // 연속 용지·고정 길이 작업에는 FF 가 끼지 않는다
   const plain = buildEscPosJob(createBitmap(384, 144), { feedAfterDots: 112 });
   assert.equal(plain.filter(c => c.length === 1 && c[0] === 0x0c).length, 0);
+});
+
+test('세로 가운데 정렬의 기준은 스티커 한 장 전체다', () => {
+  // 위 여백이 없으면 그림의 가운데 = 스티커의 가운데
+  assert.equal(contentTop(240, 0, 100), 70);
+  assert.equal(contentTop(240, 0, 240), 0);
+  // 위 여백 12mm: 스티커의 가운데에 두려면 그림 맨 위보다 더 올라가야 한다 → 올릴 수 있는 데까지 (0)
+  assert.equal(contentTop(144, 96, 100), 0);
+  // 위 여백이 작고 내용이 짧으면 스티커 가운데에 정확히 놓인다: (240 - 40) / 2 = 100 → 그림에서는 100 - 24
+  assert.equal(contentTop(216, 24, 40), 76);
+  // 어떤 경우에도 그림 밖으로 나가지 않고, 스티커에서의 위치는 가운데보다 위로 가지 않는다
+  for (const top of [0, 8, 24, 96, 160]) {
+    for (const content of [8, 40, 64, 80]) {
+      const page = 240 - top;
+      if (content > page) continue;
+      const y = contentTop(page, top, content);
+      assert.ok(y >= 0 && y + content <= page, `top ${top} content ${content}`);
+      assert.ok(top + y >= Math.floor((240 - content) / 2), '가운데보다 위로 올라가지 않는다');
+    }
+  }
+  // 계획이 알려주는 topDots 는 위 여백과 같다 (틈을 감지하는 프린터는 0)
+  assert.equal(labelPaperPlan(sticker(), 'sensor').topDots, 0);
+  assert.equal(labelPaperPlan(sticker({ labelTopMm: 5 }), 'seek').topDots, 40);
 });

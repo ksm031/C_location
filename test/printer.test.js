@@ -4,6 +4,7 @@ import { inflate } from 'pako';
 import {
   createBitmap, setDot, packRgba, appendBlankRows, rowBytesFor,
 } from '../src/lib/printer/bitmap.js';
+import { inkRows, shiftRows } from '../src/lib/printer/bitmap.js';
 import {
   encodeRaster, buildJob, chunkBytes, readGrant, isDoneReply, decodeBattery,
   printDurationMs, CHUNK_SIZE,
@@ -416,4 +417,25 @@ test('Bixolon 은 PC 전용: 휴대폰·태블릿을 알아본다', () => {
   assert.equal(isMobileDevice({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', platform: 'MacIntel', maxTouchPoints: 5 }), true, '아이패드 데스크톱 모드');
   assert.equal(isMobileDevice({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64)', userAgentData: { mobile: true } }), true);
   assert.equal(isMobileDevice(undefined), false);
+});
+
+test('그림에서 찍히는 행의 범위를 찾고, 세로로 옮길 수 있다', () => {
+  const bm = createBitmap(16, 10);
+  assert.equal(inkRows(bm), null);
+  setDot(bm, 3, 2);
+  setDot(bm, 15, 5);
+  assert.deepEqual(inkRows(bm), { first: 2, last: 5 });
+
+  const down = shiftRows(bm, 3);
+  assert.deepEqual(inkRows(down), { first: 5, last: 8 });
+  assert.ok(getDot(down, 3, 5) && getDot(down, 15, 8));
+  assert.equal(down.heightDots, 10);
+  assert.deepEqual(inkRows(bm), { first: 2, last: 5 }, '원본은 그대로');
+
+  const up = shiftRows(bm, -2);
+  assert.deepEqual(inkRows(up), { first: 0, last: 3 });
+  assert.deepEqual([...shiftRows(bm, 0).data], [...bm.data]);
+  // 그림 밖으로 밀려난 행은 사라진다
+  assert.deepEqual(inkRows(shiftRows(bm, 6)), { first: 8, last: 8 });
+  assert.equal(inkRows(shiftRows(bm, 10)), null);
 });
