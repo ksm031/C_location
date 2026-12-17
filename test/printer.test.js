@@ -346,6 +346,15 @@ test('ESC/POS: 작업 = 초기화 + 띠들 + 이송, 띠를 이으면 원본 그
   assert.equal(buildEscPosJob(bm).length, 1 + 3);
 });
 
+test('ESC/POS: 스티커 한 장(30mm = 240행)은 그림 명령 하나 — 막대 중간에 이음매가 없다', () => {
+  const bm = stripes(384, 240);
+  const rasters = buildEscPosJob(bm, { paper: 'gap' }).filter(c => c[0] === 0x1d);
+  assert.equal(rasters.length, 1);
+  assert.equal(rasters[0][6] | (rasters[0][7] << 8), 240);
+  assert.deepEqual([...rasters[0].subarray(8)], [...bm.data]);
+  assert.equal(BAND_ROWS >= 240, true);
+});
+
 test('ESC/POS: 갭 용지(실험)는 매 장 끝에 FF 를 보낸다', async () => {
   const bm = stripes(384, 10);
   const written = [];

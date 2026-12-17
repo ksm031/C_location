@@ -12,11 +12,16 @@ const ESC = 0x1b;
 const GS  = 0x1d;
 
 /**
- * 한 번에 보내는 행 수. 그림을 띠로 잘라 띠마다 완결된 명령 하나로 보낸다.
- *  - 프린터 수신 버퍼를 넘기지 않는다 (384 dots × 48행 = 2304 바이트)
- *  - 띠 사이에서 취소해도 프린터가 "그림 데이터를 더 기다리는" 상태로 남지 않는다
+ * 그림 명령 하나에 담는 행 수의 상한. 이보다 짧은 그림(스티커 한 장 = 240행)은 명령 하나로 간다.
+ *
+ * 예전에는 48행(6mm)씩 잘라 보냈는데, 실기기(SPP-R200III)에서 막대 바코드에 6mm 간격의
+ * 가는 가로줄이 생겼다. 프린터가 명령 하나를 다 찍고 다음 명령을 기다리며 잠깐 멈췄다가
+ * 다시 출발하는 자리로 **추정**한다 (간격이 띠 높이와 같다). 그래서 이음매가 생길 자리를 없앤다.
+ *  - 넘쳐서 잃을 걱정: 블루투스 직렬(RFCOMM)은 흐름 제어가 있어 프린터가 받는 만큼만 간다
+ *  - 상한 1024행(128mm): GS v 0 의 행 수는 16비트지만 기종마다 한도가 달라 넉넉히 낮게 잡았다.
+ *    그보다 긴 연속 용지 라벨만 여러 명령으로 나뉜다
  */
-export const BAND_ROWS = 48;
+export const BAND_ROWS = 1024;
 
 /** ESC @ — 초기화 (앞선 작업이 남긴 설정을 지운다) */
 export const cmdInit = () => Uint8Array.of(ESC, 0x40);
@@ -81,7 +86,8 @@ export function buildEscPosJob(bitmap, { feedAfterDots = 0, paper = 'continuous'
  * @param {number}      opts.copies
  * @param {number}      opts.feedAfterDots
  * @param {string}      opts.paper        'continuous' | 'gap' (buildEscPosJob 참고)
- * @param {AbortSignal} opts.signal       조각 사이에서만 멈춘다 (명령 중간에 끊지 않는다)
+ * @param {AbortSignal} opts.signal       조각 사이에서만 멈춘다 (명령 중간에 끊지 않는다 —
+ *                                        그래서 스티커 한 장은 보내기 시작하면 끝까지 간다)
  * @param {function}    opts.onProgress   ({ phase: 'transfer', sent, total, copy })
  */
 export async function sendEscPosJob(write, bitmap, { copies = 1, feedAfterDots = 0, paper = 'continuous', signal, onProgress } = {}) {
