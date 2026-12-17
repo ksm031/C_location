@@ -80,16 +80,23 @@ test('프린터마다 스티커 용지의 자리 맞춤 방법과 기본 치수�
   }
 });
 
-test('줄여 보는 순서: 큰 것부터, QR 은 글자보다 먼저 줄이고 2dot 는 맨 마지막에만', () => {
+test('줄여 보는 순서: 큰 것부터. QR 은 4dot 를 지키려고 글자를 먼저 줄이고, 2dot 는 맨 마지막에만', () => {
   const plain = fitSteps(false);
   assert.equal(plain[0].scale, 1);
   assert.ok(plain.every((s, i) => i === 0 || s.scale < plain[i - 1].scale), '점점 작게');
   assert.ok(plain.every(s => s.qrMaxModuleDots === undefined));
 
   const qr = fitSteps(true);
-  assert.deepEqual(qr.slice(0, 5).map(s => [s.scale, s.qrMaxModuleDots]), [[1, 7], [1, 6], [1, 5], [1, 4], [1, 3]]);
+  const at = (scale, m) => qr.findIndex(s => s.scale === scale && s.qrMaxModuleDots === m);
+  assert.deepEqual(qr.slice(0, 5).map(s => [s.scale, s.qrMaxModuleDots]), [[1, 7], [1, 6], [1, 5], [1, 4], [0.9, 7]]);
+  assert.ok(at(0.7, 4) < at(1, 3), '글자를 0.7배까지 줄여서라도 QR 4dot 를 먼저 지킨다');
+  assert.ok(at(0.7, 3) < at(0.6, 7), 'QR 3dot 가 글자를 더 줄이는 것보다 먼저');
   assert.equal(qr.findIndex(s => s.qrMaxModuleDots === 2), qr.length - 1);
   assert.equal(qr[qr.length - 1].scale, plain[plain.length - 1].scale);
+  // 같은 조합을 두 번 시도하지 않고, 빠진 조합도 없다
+  const keys = qr.map(s => `${s.scale}/${s.qrMaxModuleDots}`);
+  assert.equal(new Set(keys).size, keys.length);
+  assert.equal(keys.length, plain.length * 5 + 1);
 });
 
 test('글자·막대 크기: 기본은 그대로, 줄여도 읽을 수 있는 한도 아래로는 안 내려간다', () => {

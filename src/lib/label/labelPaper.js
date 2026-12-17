@@ -69,9 +69,11 @@ export function labelPaperPlan(cfg, labelFeed) {
 }
 
 /**
- * 정해진 높이에 넣으려고 줄여 보는 순서. 큰 것부터 시도해 처음 들어가는 것을 쓴다.
- * QR 은 글자를 줄이기 전에 QR 부터 3dot/칸까지 줄이고, 그래도 안 되면 글자를 줄인다.
- * 맨 마지막에만 QR 을 2dot/칸까지 허용한다 (스캔 한계에 가깝다).
+ * 정해진 높이에 넣으려고 줄여 보는 순서. 앞에서부터 시도해 처음 들어가는 것을 쓴다.
+ *
+ * QR 은 스캔이 먼저다: 한 칸 4dot(0.5mm) 이상을 지키는 동안은 글자를 줄이고(0.7배까지),
+ * 그래도 안 되면 3dot 로 내리고, 그 다음에야 글자를 더 줄인다.
+ * 2dot 는 맨 마지막에만 허용한다 (스캔 한계에 가깝다).
  *
  * @param {boolean} isQr
  * @returns {{ scale: number, qrMaxModuleDots?: number }[]}
@@ -79,10 +81,12 @@ export function labelPaperPlan(cfg, labelFeed) {
 export function fitSteps(isQr) {
   const scales = [1, 0.9, 0.8, 0.7, 0.6, 0.5];
   if (!isQr) return scales.map(scale => ({ scale }));
+  const readable = scales.filter(s => s >= 0.7);
+  const small = scales.filter(s => s < 0.7);
   const steps = [];
-  for (const scale of scales) {
-    for (let m = 7; m >= 3; m--) steps.push({ scale, qrMaxModuleDots: m });
-  }
+  for (const scale of readable) for (let m = 7; m >= 4; m--) steps.push({ scale, qrMaxModuleDots: m });
+  for (const scale of readable) steps.push({ scale, qrMaxModuleDots: 3 });
+  for (const scale of small) for (let m = 7; m >= 3; m--) steps.push({ scale, qrMaxModuleDots: m });
   steps.push({ scale: scales[scales.length - 1], qrMaxModuleDots: 2 });
   return steps;
 }

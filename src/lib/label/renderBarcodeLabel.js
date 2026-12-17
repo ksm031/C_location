@@ -2,8 +2,8 @@
  * 바코드 라벨 그리기 (브라우저 캔버스) — 바코드 인쇄 탭.
  *
  *        상품명
- *      바코드 값(글자)
  *      ▌▌▌ 바코드 ▌▌▌
+ *      바코드 값(글자)
  *         설명
  *
  * 모두 가운데 정렬. 비워 둔 칸은 그 줄 없이 위아래가 붙는다.
@@ -101,8 +101,20 @@ function paint(ctx, spec, symbol, W, m, top = 0) {
     }
   }
 
-  if (spec.barcode) {
+  if (symbol?.kind === '1d') {
     gap();
+    drawBars(ctx, symbol.bits, Math.round((W - symbol.widthDots) / 2), y, symbol.moduleDots, symbol.heightDots);
+    y += symbol.heightDots;
+  } else if (symbol?.kind === 'qr') {
+    gap(symbol.quietDots);
+    drawQr(ctx, symbol.rows, Math.round((W - symbol.sizeDots) / 2), y, symbol.moduleDots);
+    y += symbol.sizeDots;
+    after = symbol.quietDots;
+  }
+
+  // 값(글자)은 바코드 바로 아래에 붙인다 — 어느 바코드의 값인지 한눈에 보이게. QR 은 둘레 여백만큼 띄운다
+  if (spec.barcode) {
+    gap(Math.round(m.gap / 2));
     // 한 줄에 들어가는 가장 큰 글자로. 가장 작게 해도 넘치면 글자 단위로 줄을 바꾼다
     let px = m.textMaxPx;
     ctx.font = font(px, MONO);
@@ -115,17 +127,6 @@ function paint(ctx, spec, symbol, W, m, top = 0) {
       ctx.fillText(line, cx, y + lineHeight / 2);
       y += lineHeight;
     }
-  }
-
-  if (symbol?.kind === '1d') {
-    gap();
-    drawBars(ctx, symbol.bits, Math.round((W - symbol.widthDots) / 2), y, symbol.moduleDots, symbol.heightDots);
-    y += symbol.heightDots;
-  } else if (symbol?.kind === 'qr') {
-    gap(symbol.quietDots);
-    drawQr(ctx, symbol.rows, Math.round((W - symbol.sizeDots) / 2), y, symbol.moduleDots);
-    y += symbol.sizeDots;
-    after = symbol.quietDots;
   }
 
   if (spec.description) {
@@ -173,17 +174,16 @@ export function renderBarcodeLabel(spec, { widthDots, pageDots } = {}) {
 
   // 스티커 용지: 큰 것부터 줄여 가며 처음 들어가는 크기로 그린다
   const H = Math.round(pageDots);
-  let lastModuleDots = null;
-  let lastScale = null;
+  const tried = new Set();
   for (const step of fitSteps(s.type === 'qr')) {
     const m = labelMetrics(step.scale, { padTop: PAGE_PAD, padBottom: PAGE_PAD });
     const symbol = planSymbol(s.barcode, s.type, W, { barHeightDots: m.barHeightDots, qrMaxModuleDots: step.qrMaxModuleDots });
     if (symbol?.error) return { error: symbol.error };
     // QR 크기 한도를 낮춰도 실제 크기가 그대로면 다시 재 볼 필요가 없다
     if (symbol?.kind === 'qr') {
-      if (step.scale === lastScale && symbol.moduleDots === lastModuleDots) continue;
-      lastScale = step.scale;
-      lastModuleDots = symbol.moduleDots;
+      const key = `${step.scale}/${symbol.moduleDots}`;
+      if (tried.has(key)) continue;
+      tried.add(key);
     }
     const height = measureHeight(W, (ctx) => paint(ctx, s, symbol, W, m));
     if (height > H) continue;

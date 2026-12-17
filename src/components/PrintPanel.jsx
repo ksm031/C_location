@@ -238,7 +238,7 @@ export default function PrintPanel({
             </div>
             {label && (
               <p className="text-xs text-slate-400">
-                {`폭 ${Math.round(widthDots / DOTS_PER_MM)}mm × ${sticker ? `스티커 ${sticker.heightMm}mm (틈 ${sticker.gapMm}mm)` : `길이 ${totalMm}mm (뒤 여백 포함)`}${estSec != null ? ` · 약 ${estSec}초` : ''}${copies > 1 ? ` × ${copies}장` : ''}`}
+                {`폭 ${Math.round(widthDots / DOTS_PER_MM)}mm × ${sticker ? `스티커 ${sticker.heightMm}mm${type.labelFeed === 'sensor' ? '' : ` (틈 ${sticker.gapMm}mm)`}` : `길이 ${totalMm}mm (뒤 여백 포함)`}${estSec != null ? ` · 약 ${estSec}초` : ''}${copies > 1 ? ` × ${copies}장` : ''}`}
               </p>
             )}
             {label?.warning && (
@@ -322,21 +322,24 @@ export default function PrintPanel({
                         className="w-16 border border-slate-200 rounded-lg px-2 py-1 text-center text-sm bg-white"
                       />
                     </label>
-                    <label className="flex items-center gap-2">
-                      <span>틈(mm)</span>
-                      <input
-                        type="number"
-                        inputMode="decimal"
-                        min="0"
-                        max={MAX_LABEL_GAP_MM}
-                        step="0.5"
-                        value={cfg.labelGapMm}
-                        onChange={e => update({ labelGapMm: e.target.value })}
-                        onBlur={() => update({ labelGapMm: sticker.gapMm })}
-                        aria-label="스티커 사이 틈(mm)"
-                        className="w-16 border border-slate-200 rounded-lg px-2 py-1 text-center text-sm bg-white"
-                      />
-                    </label>
+                    {/* 틈·위 여백은 정해진 길이로 내보내는 프린터에서만 쓴다 (틈을 감지하는 프린터는 스스로 맞춘다) */}
+                    {type.labelFeed !== 'sensor' && (
+                      <label className="flex items-center gap-2">
+                        <span>틈(mm)</span>
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          min="0"
+                          max={MAX_LABEL_GAP_MM}
+                          step="0.5"
+                          value={cfg.labelGapMm}
+                          onChange={e => update({ labelGapMm: e.target.value })}
+                          onBlur={() => update({ labelGapMm: sticker.gapMm })}
+                          aria-label="스티커 사이 틈(mm)"
+                          className="w-16 border border-slate-200 rounded-lg px-2 py-1 text-center text-sm bg-white"
+                        />
+                      </label>
+                    )}
                     {type.labelFeed !== 'sensor' && (
                       <label className="flex items-center gap-2">
                         <span>위 여백(mm)</span>
@@ -361,7 +364,7 @@ export default function PrintPanel({
                   ) : (
                     <p className="text-xs text-slate-500">
                       이 프린터는 틈을 감지하지 않고 정해진 길이(높이+틈)만큼만 내보냅니다. 인쇄 전에 스티커 끝을 절취선에 맞춰 주세요.
-                      찍을수록 위치가 밀리면 틈을, 아래쪽이 잘리면 위 여백을 늘리세요. 위 여백은 스티커 위쪽에 찍지 못하는 자리입니다.
+                      찍을수록 위치가 밀리면 틈을 조정하고, 아래쪽이 잘리면 위 여백을 늘리세요. 위 여백은 절취선에서 헤드까지의 거리라 그만큼 스티커 위쪽이 빕니다 (연속 용지에서 맞춘 뒤 여백과 같은 값).
                     </p>
                   )}
                 </div>
