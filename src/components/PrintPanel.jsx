@@ -13,8 +13,8 @@ const SETTINGS_KEY = 'ps_print_settings';
  * 진하기·뒤 여백·인쇄 폭은 프린터와 용지마다 달라서 프린터별로 따로 둔다.
  *   feedMm  = 인쇄가 끝난 자리(헤드)에서 절취 칼날까지 용지를 더 내보내는 길이
  *   widthMm = 인쇄 폭. 헤드(48mm)보다 좁은 용지를 쓸 때 줄인다
- *   paper   = 'continuous' | 'label' (스티커). 스티커일 때 labelHeightMm · labelGapMm · labelTopMm 을 쓴다
- *             — 뜻은 lib/label/labelPaper.js. 스티커 용지를 고를 수 있는 화면(labelPaper)에서만 본다
+ *   labelHeightMm · labelGapMm · labelTopMm = 스티커(갭 라벨) 용지의 치수 — 뜻은 lib/label/labelPaper.js.
+ *             스티커에 찍는 화면(labelPaper)에서만 쓴다
  * 모두 실물로 맞춰야 하는 값이라 설정에서 바꿀 수 있게 둔다.
  */
 function loadSettings() {
@@ -51,7 +51,7 @@ function explainError(e) {
  *        인쇄 폭을 받아 { bitmap, lengthMm, warning? } 를 돌려준다. 찍을 내용이 없으면 null,
  *        만들 수 없으면 { error }. 값이 바뀔 때만 새 함수가 오도록 useCallback 으로 감싸서 넘긴다.
  *        스티커 용지일 때는 pageDots(그림 높이)도 온다 → 그 높이에 딱 맞춘 그림을 돌려줘야 한다.
- * @param {boolean}   labelPaper  스티커(갭 라벨) 용지를 고를 수 있게 한다. render 가 pageDots 를 지킬 때만 켠다
+ * @param {boolean}   labelPaper  스티커(갭 라벨) 용지에 찍는다 (연속 용지가 아니라). render 가 pageDots 를 지킬 때만 켠다
  * @param {string}    fileName    "이미지 저장" 파일 이름 (확장자 제외)
  * @param {ReactNode} top         미리보기 위에 놓을 것 (입력 칸 등)
  * @param {ReactNode} options     매수 옆에 놓을 선택 항목
@@ -111,7 +111,7 @@ export default function PrintPanel({
   // 인쇄 폭 (mm → dots). 입력 중에는 빈 값·범위 밖 값이 올 수 있어 여기서 맞춘다.
   const widthDots = Math.max(MIN_WIDTH_DOTS, Math.min(type.headDots, Math.round((Number(cfg.widthMm) || 0) * DOTS_PER_MM) || type.headDots));
 
-  // 스티커 용지로 찍는 중이면 그 치수 (연속 용지면 null)
+  // 스티커 용지에 찍는 화면이면 그 치수 (연속 용지면 null)
   const sticker = useMemo(
     () => (labelPaper ? labelPaperPlan(cfg, type.labelFeed) : null),
     [labelPaper, cfg, type.labelFeed],
@@ -280,34 +280,62 @@ export default function PrintPanel({
             </select>
           </label>
 
-          {/* 용지 종류 — 스티커는 한 장 크기에 맞춰 찍는다 (프린터 종류마다 따로 저장) */}
-          {labelPaper && (
-            <div className="space-y-2 text-sm text-slate-700">
-              <div className="flex items-center gap-2">
-                <span className="flex-shrink-0">용지</span>
-                <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden" role="group" aria-label="용지 종류">
-                  {[['continuous', '연속 용지'], ['label', '스티커(라벨)']].map(([id, text]) => {
-                    const on = (cfg.paper === 'label' ? 'label' : 'continuous') === id;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => update({ paper: id })}
-                        disabled={busy}
-                        aria-pressed={on}
-                        className={`px-3 py-1.5 text-sm transition-colors border-l border-slate-200 first:border-l-0 disabled:opacity-40 ${
-                          on ? 'bg-emerald-600 text-white font-medium' : 'bg-white text-slate-600 hover:bg-slate-50'
-                        }`}
-                      >
-                        {text}
-                      </button>
-                    );
-                  })}
-                </div>
+          {/* 스티커 용지: 정해진 길이로만 내보내는 프린터는 시작 위치를 사람이 맞춰야 한다 */}
+          {sticker && type.labelFeed !== 'sensor' && (
+            <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+              인쇄 전에 스티커 끝(틈)을 절취선에 맞춰 주세요. 이 프린터는 틈을 감지하지 않고 스티커 한 장 길이만큼만 내보냅니다.
+            </p>
+          )}
+
+          {/* 프린터 설정 — 한 번 맞추면 잘 안 건드린다 (프린터 종류마다 따로 저장) */}
+          <details className="text-sm text-slate-600">
+            <summary className="cursor-pointer text-xs text-slate-400 hover:text-slate-600 select-none">프린터 설정</summary>
+            <div className="mt-3 space-y-3">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <label className="flex items-center gap-3">
+                  <span className="w-20 flex-shrink-0 text-xs">인쇄 폭(mm)</span>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={MIN_WIDTH_DOTS / DOTS_PER_MM}
+                    max={type.headDots / DOTS_PER_MM}
+                    value={cfg.widthMm}
+                    onChange={e => update({ widthMm: e.target.value === '' ? '' : Number(e.target.value) || 0 })}
+                    onBlur={() => update({ widthMm: Math.round(widthDots / DOTS_PER_MM) })}
+                    className="w-20 border border-slate-200 rounded-lg px-2 py-1 text-center"
+                  />
+                </label>
+                {narrow && (
+                  <select
+                    value={cfg.align}
+                    onChange={e => update({ align: e.target.value })}
+                    aria-label="좁은 용지의 위치"
+                    className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white"
+                  >
+                    {Object.entries(ALIGN_LABEL).map(([v, l]) => <option key={v} value={v}>{l}에 맞춤</option>)}
+                  </select>
+                )}
+                <span className="text-xs text-slate-400">
+                  {MIN_WIDTH_DOTS / DOTS_PER_MM}~{type.headDots / DOTS_PER_MM}mm · 용지가 좁아 양옆이 잘리면 줄이세요
+                </span>
               </div>
+              {type.density && (
+                <label className="flex items-center gap-3">
+                  <span className="w-20 flex-shrink-0 text-xs">진하기 {type.density.labels?.[cfg.density] ?? cfg.density}</span>
+                  <input
+                    type="range"
+                    min={type.density.min}
+                    max={type.density.max}
+                    value={cfg.density}
+                    onChange={e => update({ density: Number(e.target.value) })}
+                    className="flex-1 accent-emerald-600"
+                  />
+                </label>
+              )}
               {sticker && (
-                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 space-y-2">
+                <div className="space-y-1.5">
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+                    <span className="w-20 flex-shrink-0">스티커</span>
                     <label className="flex items-center gap-2">
                       <span>높이(mm)</span>
                       <input
@@ -357,65 +385,12 @@ export default function PrintPanel({
                       </label>
                     )}
                   </div>
-                  {type.labelFeed === 'sensor' ? (
-                    <p className="text-xs text-slate-500">
-                      프린터가 스티커 사이 틈을 감지해 자리를 맞춥니다. 롤을 새로 끼운 뒤 첫 장은 어긋날 수 있습니다.
-                    </p>
-                  ) : (
-                    <p className="text-xs text-slate-500">
-                      이 프린터는 틈을 감지하지 않고 정해진 길이(높이+틈)만큼만 내보냅니다. 인쇄 전에 스티커 끝을 절취선에 맞춰 주세요.
-                      찍을수록 위치가 밀리면 틈을 조정하고, 아래쪽이 잘리면 위 여백을 늘리세요. 위 여백은 절취선에서 헤드까지의 거리라 그만큼 스티커 위쪽이 빕니다 (연속 용지에서 맞춘 뒤 여백과 같은 값).
-                    </p>
-                  )}
+                  <p className="text-xs text-slate-400">
+                    {type.labelFeed === 'sensor'
+                      ? '프린터가 스티커 사이 틈을 감지해 자리를 맞춥니다. 롤을 새로 끼운 뒤 첫 장은 어긋날 수 있습니다.'
+                      : '찍을수록 위치가 밀리면 틈을 조정하고, 아래쪽이 잘리면 위 여백을 늘리세요. 위 여백은 절취선에서 헤드까지의 거리라 그만큼 스티커 위쪽이 빕니다.'}
+                  </p>
                 </div>
-              )}
-            </div>
-          )}
-
-          {/* 프린터 설정 — 한 번 맞추면 잘 안 건드린다 (프린터 종류마다 따로 저장) */}
-          <details className="text-sm text-slate-600">
-            <summary className="cursor-pointer text-xs text-slate-400 hover:text-slate-600 select-none">프린터 설정</summary>
-            <div className="mt-3 space-y-3">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                <label className="flex items-center gap-3">
-                  <span className="w-20 flex-shrink-0 text-xs">인쇄 폭(mm)</span>
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    min={MIN_WIDTH_DOTS / DOTS_PER_MM}
-                    max={type.headDots / DOTS_PER_MM}
-                    value={cfg.widthMm}
-                    onChange={e => update({ widthMm: e.target.value === '' ? '' : Number(e.target.value) || 0 })}
-                    onBlur={() => update({ widthMm: Math.round(widthDots / DOTS_PER_MM) })}
-                    className="w-20 border border-slate-200 rounded-lg px-2 py-1 text-center"
-                  />
-                </label>
-                {narrow && (
-                  <select
-                    value={cfg.align}
-                    onChange={e => update({ align: e.target.value })}
-                    aria-label="좁은 용지의 위치"
-                    className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white"
-                  >
-                    {Object.entries(ALIGN_LABEL).map(([v, l]) => <option key={v} value={v}>{l}에 맞춤</option>)}
-                  </select>
-                )}
-                <span className="text-xs text-slate-400">
-                  {MIN_WIDTH_DOTS / DOTS_PER_MM}~{type.headDots / DOTS_PER_MM}mm · 용지가 좁아 양옆이 잘리면 줄이세요
-                </span>
-              </div>
-              {type.density && (
-                <label className="flex items-center gap-3">
-                  <span className="w-20 flex-shrink-0 text-xs">진하기 {type.density.labels?.[cfg.density] ?? cfg.density}</span>
-                  <input
-                    type="range"
-                    min={type.density.min}
-                    max={type.density.max}
-                    value={cfg.density}
-                    onChange={e => update({ density: Number(e.target.value) })}
-                    className="flex-1 accent-emerald-600"
-                  />
-                </label>
               )}
               {!sticker && <label className="flex items-center gap-3">
                 <span className="w-20 flex-shrink-0 text-xs">뒤 여백(mm)</span>

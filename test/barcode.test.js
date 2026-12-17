@@ -97,7 +97,7 @@ test('크기 정하기: 값이 비었으면 기호 없음 (앞뒤 공백은 값�
 test('입력값 다듬기: 앞뒤 공백 · 빈 줄 제거, 바코드 안쪽 공백은 그대로', () => {
   assert.deepEqual(
     normalizeSpec({ name: '  상품 ', barcode: ' AB 12\n', type: 'code93', description: ' 첫 줄 \n\n 둘째 줄 \n' }),
-    { name: '상품', barcode: 'AB 12', type: 'code93', description: '첫 줄\n둘째 줄' },
+    { name: '상품', barcode: 'AB 12', type: 'code93', description: '첫 줄 둘째 줄' },
   );
   assert.deepEqual(normalizeSpec(), { name: '', barcode: '', type: 'code128', description: '' });
 });

@@ -68,7 +68,7 @@ export function wrapText(ctx, text, maxWidth, maxLines) {
 }
 
 /** 폭을 넘으면 뒤를 잘라 … */
-function fitText(ctx, text, maxWidth) {
+export function fitText(ctx, text, maxWidth) {
   let s = String(text);
   if (ctx.measureText(s).width <= maxWidth) return s;
   while (s && ctx.measureText(s + '…').width > maxWidth) s = s.slice(0, -1);

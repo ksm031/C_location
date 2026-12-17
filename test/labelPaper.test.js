@@ -10,13 +10,12 @@ import { PRINTERS } from '../src/lib/printer/printers.js';
 import { buildJob as buildPeriPageJob } from '../src/lib/printer/peripageProtocol.js';
 import { createBitmap } from '../src/lib/printer/bitmap.js';
 
-const sticker = (over = {}) => ({ ...LABEL_PAPER_DEFAULTS, paper: 'label', ...over });
+const sticker = (over = {}) => ({ ...LABEL_PAPER_DEFAULTS, ...over });
 
-test('연속 용지면 스티커 치수가 없다 (기본값도 연속 용지)', () => {
-  assert.equal(LABEL_PAPER_DEFAULTS.paper, 'continuous');
-  assert.equal(labelPaperPlan(LABEL_PAPER_DEFAULTS, 'pitch'), null);
-  assert.equal(labelPaperPlan({}, 'sensor'), null);
-  assert.equal(labelPaperPlan(undefined, 'pitch'), null);
+test('기본 치수는 50×30mm 스티커, 설정이 없어도 그 값으로 계산한다', () => {
+  assert.deepEqual(LABEL_PAPER_DEFAULTS, { labelHeightMm: 30, labelGapMm: 2, labelTopMm: 12 });
+  assert.deepEqual(labelPaperPlan({}, 'pitch'), labelPaperPlan(sticker(), 'pitch'));
+  assert.deepEqual(labelPaperPlan(undefined, 'sensor'), labelPaperPlan(sticker(), 'sensor'));
 });
 
 test('틈을 감지하는 프린터: 스티커 전체 높이를 그림으로, 이송은 프린터에 맡긴다', () => {
@@ -75,8 +74,8 @@ test('프린터마다 스티커 용지의 자리 맞춤 방법과 기본 치수�
   const feed = Object.fromEntries(PRINTERS.map(p => [p.id, p.labelFeed]));
   assert.deepEqual(feed, { p50: 'sensor', peripage: 'pitch' });
   for (const p of PRINTERS) {
-    assert.equal(p.defaults.paper, 'continuous', `${p.id}: 고르기 전에는 연속 용지`);
-    assert.ok(labelPaperPlan({ ...p.defaults, paper: 'label' }, p.labelFeed).pageDots >= MIN_PRINT_AREA_MM * 8);
+    assert.equal(p.defaults.labelHeightMm, 30, `${p.id}: 30mm 스티커가 기본`);
+    assert.ok(labelPaperPlan(p.defaults, p.labelFeed).pageDots >= MIN_PRINT_AREA_MM * 8);
   }
 });
 
@@ -99,12 +98,15 @@ test('줄여 보는 순서: 큰 것부터. QR 은 4dot 를 지키려고 글자�
   assert.equal(keys.length, plain.length * 5 + 1);
 });
 
-test('글자·막대 크기: 기본은 그대로, 줄여도 읽을 수 있는 한도 아래로는 안 내려간다', () => {
+test('글자·막대 크기: 네 줄이 30mm 스티커에 들어가는 기본 크기, 줄여도 읽을 수 있는 한도 아래로는 안 내려간다', () => {
   const base = labelMetrics();
   assert.deepEqual(
     [base.namePx, base.nameLine, base.textMaxPx, base.textMinPx, base.textLead, base.descPx, base.descLine, base.gap, base.barHeightDots],
-    [32, 40, 30, 18, 8, 24, 30, 10, BAR_HEIGHT_DOTS],
+    [26, 32, 30, 18, 8, 20, 26, 10, BAR_HEIGHT_DOTS],
   );
+  // 상품명 · 바코드 · 값 · 설명 한 줄씩 + 사이 간격(값은 바코드에 붙는다) + 위아래 여백 8 → 240 dots 안
+  const full = 8 + base.nameLine + base.gap + base.barHeightDots + base.gap / 2 + (base.textMaxPx + base.textLead) + base.gap + base.descLine + 8;
+  assert.ok(full <= 240, `네 줄 높이 ${full}`);
   const tiny = labelMetrics(0.1);
   assert.ok(tiny.namePx >= 18 && tiny.descPx >= 15 && tiny.textMaxPx >= 16, '글자 약 2mm 이상');
   assert.ok(tiny.textMinPx <= tiny.textMaxPx);

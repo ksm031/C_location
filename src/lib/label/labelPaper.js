@@ -31,7 +31,7 @@ export const MAX_LABEL_GAP_MM = 10;
 export const MIN_PRINT_AREA_MM = 8;
 
 /** 프린터 설정에 넣는 기본값. 50×30mm 스티커 기준 — 틈과 위 여백은 실물로 맞춰야 한다 */
-export const LABEL_PAPER_DEFAULTS = { paper: 'continuous', labelHeightMm: 30, labelGapMm: 2, labelTopMm: 12 };
+export const LABEL_PAPER_DEFAULTS = { labelHeightMm: 30, labelGapMm: 2, labelTopMm: 12 };
 
 const num = (value, fallback) => {
   const n = Number(value);
@@ -40,12 +40,12 @@ const num = (value, fallback) => {
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 
 /**
- * 스티커 용지로 찍을 때의 치수. 연속 용지면 null.
+ * 스티커 용지로 찍을 때의 치수.
  *
- * @param {object} cfg        프린터 설정 { paper, labelHeightMm, labelGapMm, labelTopMm }
+ * @param {object} cfg        프린터 설정 { labelHeightMm, labelGapMm, labelTopMm }
  *                            입력 중에는 빈 문자열이 올 수 있다 → 기본값으로 본다
  * @param {'sensor'|'pitch'} labelFeed
- * @returns null | {
+ * @returns {
  *   paper: 'gap' | 'continuous'   드라이버에 넘길 용지 종류
  *   pageDots   그림 높이 (이 높이에 딱 맞춰 그린다)
  *   feedDots   그림 뒤에 더 내보낼 길이
@@ -53,17 +53,16 @@ const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
  * }
  */
 export function labelPaperPlan(cfg, labelFeed) {
-  if (cfg?.paper !== 'label') return null;
   const d = LABEL_PAPER_DEFAULTS;
-  const heightMm = clamp(num(cfg.labelHeightMm, d.labelHeightMm), MIN_LABEL_HEIGHT_MM, MAX_LABEL_HEIGHT_MM);
-  const gapMm = clamp(num(cfg.labelGapMm, d.labelGapMm), 0, MAX_LABEL_GAP_MM);
+  const heightMm = clamp(num(cfg?.labelHeightMm, d.labelHeightMm), MIN_LABEL_HEIGHT_MM, MAX_LABEL_HEIGHT_MM);
+  const gapMm = clamp(num(cfg?.labelGapMm, d.labelGapMm), 0, MAX_LABEL_GAP_MM);
   const heightDots = Math.round(heightMm * DOTS_PER_MM);
   const gapDots = Math.round(gapMm * DOTS_PER_MM);
 
   if (labelFeed === 'sensor') {
     return { paper: 'gap', pageDots: heightDots, feedDots: 0, heightMm, gapMm, topMm: 0 };
   }
-  const topMm = clamp(num(cfg.labelTopMm, d.labelTopMm), 0, Math.max(0, heightMm - MIN_PRINT_AREA_MM));
+  const topMm = clamp(num(cfg?.labelTopMm, d.labelTopMm), 0, Math.max(0, heightMm - MIN_PRINT_AREA_MM));
   const topDots = Math.round(topMm * DOTS_PER_MM);
   return { paper: 'continuous', pageDots: heightDots - topDots, feedDots: gapDots + topDots, heightMm, gapMm, topMm };
 }

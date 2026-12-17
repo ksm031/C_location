@@ -17,10 +17,10 @@ const loadType = () => {
 const inputClass = 'w-full border border-slate-200 rounded-lg px-3 py-2 text-sm outline-none focus:border-emerald-500';
 
 /**
- * 바코드 인쇄 탭 — 값을 직접 넣어 바코드 라벨을 뽑는다.
+ * 바코드 인쇄 탭 — 값을 직접 넣어 바코드 스티커를 뽑는다 (50×30mm 스티커 용지 전용).
  *
  *   상품명 / 바코드 / 바코드 값(글자) / 설명   — 가운데 정렬, 비운 칸은 빼고 인쇄
- *   용지는 연속 용지와 스티커(갭 라벨) 중에 고른다 — 스티커는 한 장 크기에 맞춰 줄여 넣는다
+ *   상품명과 설명은 한 줄씩 — 길면 뒤가 잘린다
  *
  * 그리기는 lib/label/renderBarcodeLabel.js, 프린터 고르기와 인쇄는 PrintPanel.
  */
@@ -102,7 +102,7 @@ export default function BarcodePrintPage() {
       </div>
 
       <label className="block">
-        <span className="block text-xs font-medium text-slate-600 mb-1">상품명 <span className="font-normal text-slate-400">(선택)</span></span>
+        <span className="block text-xs font-medium text-slate-600 mb-1">상품명 <span className="font-normal text-slate-400">(선택 · 한 줄, 길면 잘림)</span></span>
         <input
           type="text"
           value={name}
@@ -114,13 +114,14 @@ export default function BarcodePrintPage() {
       </label>
 
       <label className="block">
-        <span className="block text-xs font-medium text-slate-600 mb-1">설명 <span className="font-normal text-slate-400">(선택)</span></span>
-        <textarea
+        <span className="block text-xs font-medium text-slate-600 mb-1">설명 <span className="font-normal text-slate-400">(선택 · 한 줄, 길면 잘림)</span></span>
+        <input
+          type="text"
           value={description}
           onChange={e => setDescription(e.target.value)}
           placeholder="비워 두면 인쇄하지 않습니다"
-          rows={2}
-          className={`${inputClass} resize-y`}
+          autoComplete="off"
+          className={inputClass}
         />
       </label>
 
