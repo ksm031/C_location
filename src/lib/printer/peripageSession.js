@@ -124,7 +124,7 @@ export class PeriPageSession {
    * @returns {{ acknowledged: boolean }} 프린터가 끝 표시까지 받았다고 답했는지 (AA).
    *          true 여도 "다 받았다"는 뜻이지 종이가 나왔다는 보장은 아니다.
    */
-  async print(bitmap, { density, copies = 1, feedAfterDots = 0, signal, onProgress } = {}) {
+  async print(bitmap, { density, copies = 1, feedAfterDots = 0, signal, onProgress, onSheetSent } = {}) {
     const job = buildJob(bitmap, { density, feedAfterDots });
     const count = Math.max(1, Math.round(copies) || 1);
     const perCopy = job.blocks.reduce((n, b) => n + b.length, 0);
@@ -156,6 +156,7 @@ export class PeriPageSession {
       onProgress?.({ phase: 'printing', sent, total, copy, copies: count });
       const ok = await this.#waitForEnd(signal);
       if (!ok) acknowledged = false;
+      onSheetSent?.();
     }
 
     onProgress?.({ phase: 'done', sent: total, total, copy: count, copies: count });

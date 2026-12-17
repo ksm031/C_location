@@ -95,6 +95,10 @@ export default function PrintPanel({
   const [phase, setPhase]     = useState('idle');  // idle | connecting | sending | printing
   const [progress, setProgress] = useState(0);
   const [batchStep, setBatchStep] = useState(null);   // 여러 가지를 찍는 중: { index, count }
+  // 대기열: 보낼 장들을 이 화면이 쥐고 한 장씩 보낸다 (프린터로 넘어간 장은 되돌릴 수 없어서).
+  // { rows: [{ title, copies, sent }], stopped: null | 'cancelled' | 'error' } — 여러 장일 때만 만든다
+  const [spool, setSpool] = useState(null);
+  const spoolWorkRef = useRef(null);   // 멈춘 뒤 이어 찍을 때 쓸 그림들 ([{ title, copies, sent, out }])
   const [error, setError]     = useState(null);
   const [warning, setWarning] = useState(null);
   const type    = printerById(settings.printer);
@@ -168,6 +172,13 @@ export default function PrintPanel({
     if (ok && canvasRef.current) paintBitmap(canvasRef.current, rendered.bitmap);
   }, [render, widthDots, pageDots, pageTopDots]);
 
+  // 멈춰 둔 대기열은 그때의 프린터·용지 치수로 만든 그림이다 → 그 조건이 바뀌면 버린다
+  useEffect(() => {
+    spoolWorkRef.current = null;
+    setSpool(prev => (prev?.stopped ? null : prev));
+  }, [type.id, widthDots, pageDots, pageTopDots, labelFeed]);
+  const dropSpool = () => { spoolWorkRef.current = null; setSpool(null); setError(null); setWarning(null); };
+
   // 창을 닫으면 진행 중인 인쇄를 멈춘다
   useEffect(() => () => abortRef.current?.abort(), []);
 
@@ -177,8 +188,9 @@ export default function PrintPanel({
   const estSec    = label && type.rowsPerSecond ? Math.ceil((label.bitmap.heightDots + feedDots) / type.rowsPerSecond) : null;
   const narrow    = widthDots < type.headDots;   // 헤드보다 좁게 찍는 중 → 어느 쪽에 붙일지 고를 수 있다
 
-  const handlePrint = async ({ acceptAll = false, rechoose = false } = {}) => {
-    if (!canPrint || busy) return;
+  /** @param {boolean} resume  멈춘 대기열의 남은 장만 이어서 찍는다 */
+  const handlePrint = async ({ acceptAll = false, rechoose = false, resume = false } = {}) => {
+    if (busy || (resume ? !spoolWorkRef.current : !canPrint)) return;
     setError(null);
     setWarning(null);
     setProgress(0);
@@ -187,9 +199,11 @@ export default function PrintPanel({
     // (기기 선택 창은 버튼을 누른 직후에만 뜨므로, 여기까지는 기다림(await) 없이 끝내야 한다)
     let work;
     try {
-      work = batch
-        ? queue.map(j => ({ title: j.title, copies: j.copies, out: j.render(widthDots, pageDots ?? undefined, pageTopDots) }))
-        : [{ title: '', copies, out: label }];
+      work = resume
+        ? spoolWorkRef.current.filter(w => w.copies > w.sent).map(w => ({ title: w.title, copies: w.copies - w.sent, out: w.out }))
+        : batch
+          ? queue.map(j => ({ title: j.title, copies: j.copies, out: j.render(widthDots, pageDots ?? undefined, pageTopDots) }))
+          : [{ title: '', copies, out: label }];
     } catch (e) {
       console.error('라벨 그리기 오류', e);
       setError('라벨을 그리지 못했습니다');
@@ -200,6 +214,14 @@ export default function PrintPanel({
       setError(`"${bad.title}" 라벨을 만들 수 없습니다. ${bad.out?.error ?? '인쇄할 내용이 없습니다'}\n이 상품의 수량을 0 으로 두면 나머지는 인쇄할 수 있습니다.`);
       return;
     }
+
+    for (const w of work) w.sent = 0;
+    const sheets = work.reduce((n, w) => n + w.copies, 0);
+    const showSpool = () => setSpool(sheets > 1
+      ? { rows: work.map(w => ({ title: w.title, copies: w.copies, sent: w.sent })), stopped: null }
+      : null);
+    spoolWorkRef.current = null;
+    showSpool();
 
     const abort = new AbortController();
     abortRef.current = abort;
@@ -223,6 +245,7 @@ export default function PrintPanel({
           copies: w.copies,
           feedAfterDots: feedDots,
           signal: abort.signal,
+          onSheetSent: () => { w.sent = Math.min(w.copies, w.sent + 1); showSpool(); },
           onProgress: ({ phase: p, sent, total }) => {
             setPhase(p === 'transfer' ? 'sending' : 'printing');
             setProgress((index + (total > 0 ? sent / total : 0)) / work.length);
@@ -230,7 +253,10 @@ export default function PrintPanel({
         });
         if (!result.acknowledged) acknowledged = false;
         done = index + 1;
+        w.sent = w.copies;
+        showSpool();
       }
+      setSpool(null);
       if (acknowledged) {
         notify(type.doneText, 'info');
         onPrinted?.();
@@ -239,10 +265,26 @@ export default function PrintPanel({
       setWarning('프린터가 완료 신호를 보내지 않았습니다. 라벨이 끝까지 나왔는지 확인해 주세요. 흐리거나 중간에 끊겼다면 배터리를 먼저 확인하세요.');
     } catch (e) {
       console.error('인쇄 오류', e);
-      const stoppedAt = batch && work.length > 1
-        ? `${work.length}가지 중 ${done}가지를 보낸 뒤 멈췄습니다 (멈춘 곳: "${work[done]?.title ?? ''}").\n`
-        : '';
-      setError(stoppedAt + explainError(e, type.link));
+      const cancelled = e?.name === 'AbortError';
+      const sentSheets = work.reduce((n, w) => n + w.sent, 0);
+      // 남은 장이 있으면 대기열에 그대로 두고, 이어서 찍을 수 있게 한다
+      if (sheets > 1 && sentSheets < sheets) {
+        spoolWorkRef.current = work;
+        setSpool({ rows: work.map(w => ({ title: w.title, copies: w.copies, sent: w.sent })), stopped: cancelled ? 'cancelled' : 'error' });
+      } else {
+        setSpool(null);
+      }
+      if (cancelled && sheets > 1) {
+        // 취소는 오류가 아니다 → 빨간 오류 칸(포트 다시 고르기 안내가 붙는다)이 아니라 알림으로
+        setWarning(sentSheets > 0
+          ? `${sheets}장 중 ${sentSheets}장을 보낸 뒤 취소했습니다. 이미 보낸 장은 끝까지 나옵니다.`
+          : '인쇄를 취소했습니다. 보낸 장이 없습니다.');
+      } else {
+        const stoppedAt = work.length > 1
+          ? `${work.length}가지 중 ${done}가지를 보낸 뒤 멈췄습니다 (멈춘 곳: "${work[done]?.title ?? ''}").\n`
+          : '';
+        setError(stoppedAt + explainError(e, type.link));
+      }
     } finally {
       abortRef.current = null;
       setBatchStep(null);
@@ -577,6 +619,48 @@ export default function PrintPanel({
           )}
           </div>
         </div>
+
+        {/* 대기열 — 여러 장을 찍는 동안과, 멈춘 뒤 남은 장이 있을 때 */}
+        {spool && (() => {
+          const total = spool.rows.reduce((n, r) => n + r.copies, 0);
+          const sent = spool.rows.reduce((n, r) => n + r.sent, 0);
+          const waiting = spool.rows.filter(r => r.sent < r.copies);
+          const [current, next] = waiting;
+          return (
+            <div className="px-5 pb-2">
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600 space-y-1" role="status" aria-label="인쇄 대기열">
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="font-medium text-slate-700">대기열 · {total}장 중 {sent}장 보냄</span>
+                  <span className="whitespace-nowrap">남은 {total - sent}장</span>
+                </div>
+                {current?.title && (
+                  <div className="truncate">
+                    {spool.stopped ? '멈춘 곳' : '지금'}: {current.title} ({current.sent}/{current.copies}장)
+                  </div>
+                )}
+                {next?.title && (
+                  <div className="truncate text-slate-400">
+                    다음: {next.title}{waiting.length > 2 ? ` 외 ${waiting.length - 2}가지` : ''}
+                  </div>
+                )}
+                {spool.stopped && !busy && (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <button
+                      onClick={() => handlePrint({ resume: true })}
+                      disabled={support !== 'ok'}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-emerald-600 text-emerald-700 font-medium hover:bg-emerald-50 disabled:opacity-40"
+                    >
+                      남은 {total - sent}장 이어서 인쇄
+                    </button>
+                    <button onClick={dropSpool} className="px-3 py-1.5 rounded-lg text-slate-500 hover:bg-slate-100">
+                      대기열 비우기
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* 진행 표시 */}
         {busy && (

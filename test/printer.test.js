@@ -298,7 +298,7 @@ test('placeOnHead: 폭이 같으면 그대로, 넓으면 오른쪽을 자른다'
 
 // ── ESC/POS (Bixolon SPP-R200 · PeriPage 의 래스터와 이송) ───────────────────
 
-import { BAND_ROWS, cmdInit, cmdRasterBand, cmdFeedDots, buildEscPosJob, sendEscPosJob } from '../src/lib/printer/escpos.js';
+import { BAND_ROWS, cmdInit, cmdRasterBand, cmdFeedDots, buildEscPosJob, sendEscPosJob, sheetIntervalMs } from '../src/lib/printer/escpos.js';
 import { serialPortRequest, SPP_UUID, isMobileDevice } from '../src/lib/printer/escposSerial.js';
 
 /** 줄마다 다른 값이 들어간 그림 (띠가 섞이면 바로 드러난다) */
@@ -409,6 +409,89 @@ test('ESC/POS 전송: 시작 전에 취소돼 있으면 아무것도 보내지 �
     { name: 'AbortError' },
   );
   assert.equal(written.length, 0);
+});
+
+// ── 한 장씩 띄워 보내기 (취소할 것이 남게) ──
+
+/** 가짜 시계: sleep 은 기다리지 않고 시계만 돌린다 */
+function fakeClock(start = 1_000_000) {
+  const clock = { t: start, sleeps: [] };
+  clock.now = () => clock.t;
+  clock.sleep = async (ms, signal) => { signal?.throwIfAborted(); clock.sleeps.push(ms); clock.t += ms; };
+  return clock;
+}
+
+test('장 사이 간격: 스티커 한 장은 1초쯤, 길수록 길다', () => {
+  assert.equal(sheetIntervalMs(240, 0), 1000);          // 30mm ÷ 50mm/s + 0.4초
+  assert.equal(sheetIntervalMs(144, 112), 1040);        // 그림 18mm + 이송 14mm
+  assert.equal(sheetIntervalMs(837, 96) > sheetIntervalMs(240, 0), true);
+  assert.equal(sheetIntervalMs(0, 0), 400);
+});
+
+test('ESC/POS 전송: 간격을 주면 장과 장 사이에서만 기다린다', async () => {
+  const clock = fakeClock();
+  const events = [];
+  const sheetTimes = [];
+  await sendEscPosJob(async (b) => { events.push(b[0] === 0x1d ? 'sheet' : null); }, stripes(384, 240), {
+    copies: 3, paper: 'gap', sheetIntervalMs: 1000, now: clock.now,
+    sleep: async (ms, signal) => { events.push(`wait${ms}`); await clock.sleep(ms, signal); },
+    onSheetSent: (at) => sheetTimes.push(at),
+  });
+  assert.deepEqual(events.filter(Boolean), ['sheet', 'wait1000', 'sheet', 'wait1000', 'sheet']);
+  assert.deepEqual(sheetTimes, [1_000_000, 1_001_000, 1_002_000]);
+});
+
+test('ESC/POS 전송: 간격을 안 주면 기다리지 않는다 (PeriPage 등 기존 동작)', async () => {
+  const clock = fakeClock();
+  await sendEscPosJob(async () => {}, stripes(384, 10), { copies: 3, now: clock.now, sleep: clock.sleep });
+  assert.deepEqual(clock.sleeps, []);
+});
+
+test('ESC/POS 전송: 앞 작업의 마지막 장에서 이어서 센다 — 지난 만큼은 빼고 기다린다', async () => {
+  const clock = fakeClock();
+  await sendEscPosJob(async () => {}, stripes(384, 10), {
+    sheetIntervalMs: 1000, lastSheetAt: clock.t - 300, now: clock.now, sleep: clock.sleep,
+  });
+  assert.deepEqual(clock.sleeps, [700]);
+  // 충분히 지났으면 바로 보낸다
+  const later = fakeClock();
+  await sendEscPosJob(async () => {}, stripes(384, 10), {
+    sheetIntervalMs: 1000, lastSheetAt: later.t - 5000, now: later.now, sleep: later.sleep,
+  });
+  assert.deepEqual(later.sleeps, []);
+});
+
+test('ESC/POS 전송: 기다리는 중에 취소하면 다음 장을 보내지 않는다', async () => {
+  const clock = fakeClock();
+  const abort = new AbortController();
+  const written = [];
+  const sent = [];
+  await assert.rejects(
+    sendEscPosJob(async (b) => { written.push(b); }, stripes(384, 240), {
+      copies: 50, paper: 'gap', sheetIntervalMs: 1000, signal: abort.signal, now: clock.now,
+      onSheetSent: () => sent.push(1),
+      // 둘째 장을 보낸 뒤 기다리는 동안 취소 버튼을 누른다
+      sleep: async (ms, signal) => {
+        if (sent.length === 2) abort.abort(new DOMException('취소', 'AbortError'));
+        signal.throwIfAborted();
+        clock.t += ms;
+      },
+    }),
+    { name: 'AbortError' },
+  );
+  assert.equal(sent.length, 2);
+  assert.equal(written.length, 3 * 2);   // 장마다 초기화 · 그림 · FF
+});
+
+test('ESC/POS 전송: 진짜 대기도 취소하면 바로 깬다', async () => {
+  const abort = new AbortController();
+  const started = Date.now();
+  setTimeout(() => abort.abort(new DOMException('취소', 'AbortError')), 30);
+  await assert.rejects(
+    sendEscPosJob(async () => {}, stripes(384, 10), { copies: 2, sheetIntervalMs: 60_000, signal: abort.signal }),
+    { name: 'AbortError' },
+  );
+  assert.equal(Date.now() - started < 5000, true);
 });
 
 test('ESC/POS 전송: 쓰기 오류는 그대로 올라온다', async () => {

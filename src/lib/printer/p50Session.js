@@ -157,7 +157,7 @@ export class P50Session {
    * @returns {{ acknowledged: boolean }} 프린터가 마지막 장까지 "OK" 로 답했는지.
    *          false 여도 인쇄는 됐을 수 있다 — 호출 쪽이 경고로 보여준다.
    */
-  async print(bitmap, { paper = 'continuous', density, copies = 1, feedAfterDots = 0, signal, onProgress } = {}) {
+  async print(bitmap, { paper = 'continuous', density, copies = 1, feedAfterDots = 0, signal, onProgress, onSheetSent } = {}) {
     const image = appendBlankRows(bitmap, feedAfterDots);
     const { stream, epilogue } = buildJob(image, { paper, density });
     const chunks = chunkBytes(stream, CHUNK_SIZE);
@@ -191,6 +191,7 @@ export class P50Session {
       onProgress?.({ phase: 'printing', sent, total, copy, copies });
       const ok = await this.#waitForDone(printDurationMs(image.heightDots), signal);
       if (!ok) acknowledged = false;
+      onSheetSent?.();
     }
 
     onProgress?.({ phase: 'done', sent: total, total, copy: copies, copies });

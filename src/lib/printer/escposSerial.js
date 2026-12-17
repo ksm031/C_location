@@ -15,7 +15,7 @@
  *   - 브라우저가 기기 이름을 알려주지 않는다.
  *   - 한 번 허용한 포트는 페이지를 새로 열어도 기억된다 (restore).
  */
-import { sendEscPosJob } from './escpos.js';
+import { sendEscPosJob, sheetIntervalMs } from './escpos.js';
 
 /** 블루투스 표준 Serial Port 서비스 */
 export const SPP_UUID = '00001101-0000-1000-8000-00805f9b34fb';
@@ -57,6 +57,7 @@ class EscPosSerial {
   #port = null;
   #idleTimer = null;
   #busy = false;
+  #lastSheetAt = null;   // 마지막 장을 보낸 시각 — 작업이 바로 이어져도 장 사이를 띄운다
 
   /** 고른 포트가 있으면 표시용 이름 (브라우저가 실제 기기 이름은 주지 않는다) */
   get deviceName() { return this.#port ? 'Bixolon (블루투스 시리얼)' : null; }
@@ -131,7 +132,13 @@ class EscPosSerial {
         return await sendEscPosJob(
           async (bytes) => { await writer.ready; await writer.write(bytes); },
           bitmap,
-          options,
+          {
+            ...options,
+            // 한 장씩 띄워 보낸다 — 한꺼번에 보내면 취소할 것이 남지 않는다 (escpos.js 의 sheetIntervalMs)
+            sheetIntervalMs: sheetIntervalMs(bitmap.heightDots, options.feedAfterDots),
+            lastSheetAt: this.#lastSheetAt,
+            onSheetSent: (at) => { this.#lastSheetAt = at; options.onSheetSent?.(at); },
+          },
         );
       } finally {
         writer.releaseLock();

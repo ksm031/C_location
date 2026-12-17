@@ -59,6 +59,36 @@ export function cmdFeedDots(dots) {
 export const cmdFormFeed = () => Uint8Array.of(0x0c);
 
 /**
+ * 여러 장을 찍을 때, 한 장을 보낸 뒤 다음 장을 보내기까지 띄우는 시간.
+ *
+ * 이 프린터는 받은 것을 되돌리는 방법이 확인되지 않았다 (버퍼를 비우는 명령 CAN · DLE DC4 는
+ * 이 기종에서 듣는지 모른다). 그런데 PC 가 보내는 속도가 인쇄보다 빨라서, 50장을 한꺼번에 보내면
+ * 취소를 눌렀을 때는 이미 다 프린터 안에 있다 (실기기에서 "취소가 안 된다"로 확인).
+ * 그래서 앞 장이 다 나올 만큼 기다렸다가 다음 장을 보낸다 → 취소하면 보내던 장에서 멈춘다.
+ *
+ * 인쇄가 끝났다는 신호가 없어 시간은 **추정**이다: 사양의 최고 속도(100mm/s)의 절반으로 찍는다고 보고
+ * 출발 · 정지 · 틈 찾기 몫을 더한다. 실제보다 길면 장 사이에 잠깐 쉬고(무해),
+ * 짧으면 프린터 안에 몇 장이 쌓여 취소 뒤에도 그만큼 더 나온다.
+ */
+const PACE_MM_PER_SEC = 50;
+const PACE_EXTRA_MS = 400;
+const PACE_DOTS_PER_MM = 8;
+export function sheetIntervalMs(rows, feedAfterDots = 0) {
+  const mm = (Math.max(0, rows) + Math.max(0, feedAfterDots)) / PACE_DOTS_PER_MM;
+  return Math.round((mm / PACE_MM_PER_SEC) * 1000) + PACE_EXTRA_MS;
+}
+
+/** 기다리다가 취소되면 바로 깨어나 그 이유로 실패한다 */
+function sleepAbortable(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(signal.reason); return; }
+    const onAbort = () => { clearTimeout(timer); reject(signal.reason); };
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/**
  * 라벨 한 장 → 보낼 조각들. 조각 하나하나가 완결된 명령이다.
  * @param {object} bitmap                 헤드 폭에 맞춘 1비트 그림
  * @param {object} opts
@@ -88,22 +118,39 @@ export function buildEscPosJob(bitmap, { feedAfterDots = 0, paper = 'continuous'
  * @param {string}      opts.paper        'continuous' | 'gap' (buildEscPosJob 참고)
  * @param {AbortSignal} opts.signal       장과 장 사이에서만 멈춘다 (보내기 시작한 장은 이송까지 다 보낸다).
  *                                        이미 프린터로 넘어간 장은 여기서 되돌릴 수 없다
- * @param {function}    opts.onProgress   ({ phase: 'transfer', sent, total, copy })
+ * @param {function}    opts.onProgress   ({ phase: 'transfer' | 'printing', sent, total, copy })
+ * @param {number}      opts.sheetIntervalMs  0 보다 크면 장과 장 사이를 이만큼 띄운다 (sheetIntervalMs() 참고)
+ * @param {number|null} opts.lastSheetAt  앞선 작업의 마지막 장을 보낸 시각 — 작업이 바로 이어질 때도 띄우려고 받는다
+ * @param {function}    opts.onSheetSent  (시각) 한 장을 다 보낼 때마다
+ * @param {function}    opts.now · opts.sleep  시험에서 시계를 바꿔 끼우는 자리
  */
-export async function sendEscPosJob(write, bitmap, { copies = 1, feedAfterDots = 0, paper = 'continuous', signal, onProgress } = {}) {
+export async function sendEscPosJob(write, bitmap, {
+  copies = 1, feedAfterDots = 0, paper = 'continuous', signal, onProgress,
+  sheetIntervalMs: intervalMs = 0, lastSheetAt = null, onSheetSent, now = Date.now, sleep = sleepAbortable,
+} = {}) {
   const chunks = buildEscPosJob(bitmap, { feedAfterDots, paper });
   const total = chunks.reduce((n, c) => n + c.length, 0);
   const count = Math.max(1, Math.round(copies) || 1);
+  let last = lastSheetAt;
   for (let copy = 1; copy <= count; copy++) {
     // 취소는 장과 장 사이에서만. 한 장을 보내다 말면 그림만 찍히고 뒤 이송(ESC J · FF)이 빠져서
     // 스티커 위치가 어긋난 채로 남는다.
     signal?.throwIfAborted();
+    if (intervalMs > 0 && last != null) {
+      const wait = last + intervalMs - now();
+      if (wait > 0) {
+        onProgress?.({ phase: 'printing', sent: total, total, copy: copy - 1 });
+        await sleep(wait, signal);
+      }
+    }
     let sent = 0;
     for (const chunk of chunks) {
       await write(chunk);
       sent += chunk.length;
       onProgress?.({ phase: 'transfer', sent, total, copy });
     }
+    last = now();
+    onSheetSent?.(last);
   }
   return { acknowledged: true };
 }
