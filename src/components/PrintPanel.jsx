@@ -75,6 +75,8 @@ function explainError(e, link) {
  * @param {boolean}   labelPaper  스티커(갭 라벨) 용지에 찍는다 (연속 용지가 아니라). render 가 pageDots 를 지킬 때만 켠다
  * @param {string}    fileName    "이미지 저장" 파일 이름 (확장자 제외)
  * @param {ReactNode} top         미리보기 위에 놓을 것 (입력 칸 등)
+ * @param {boolean}   split       top 이 긴 목록일 때. 목록에 따로 스크롤을 두지 않고도 미리보기가 계속 보이게
+ *                                넓은 화면에서는 두 칸으로 나누고, 좁은 화면에서는 미리보기를 아래쪽에 붙여 둔다
  * @param {ReactNode} options     매수 옆에 놓을 선택 항목
  * @param {number}    copies      매수를 밖에서 정할 때. 주면 여기서는 매수 버튼을 그리지 않는다
  * @param {string}    emptyText   찍을 내용이 없을 때 미리보기 자리에 보일 말
@@ -83,7 +85,7 @@ function explainError(e, link) {
  */
 export default function PrintPanel({
   render, jobs, fileName = 'label', top = null, options = null, copies: copiesProp, labelPaper = false,
-  emptyText = '인쇄할 내용이 없습니다', onPrinted, onClose,
+  emptyText = '인쇄할 내용이 없습니다', onPrinted, onClose, split = false,
 }) {
   const [settings, setSettings] = useState(loadSettings);
   const [ownCopies, setCopies] = useState(1);
@@ -280,11 +282,23 @@ export default function PrintPanel({
 
   return (
     <>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          {top}
+        {/*
+          split (긴 목록을 top 으로 받을 때): 스크롤 안에 스크롤을 두지 않는다.
+           - 넓은 화면(lg 이상): 왼쪽에 목록, 오른쪽에 미리보기·프린터. 두 칸이 나란히 따로 움직인다
+           - 좁은 화면: 한 줄로 흐르고, 미리보기만 화면 아래쪽에 붙어서 계속 보인다 (.print-preview-pin)
+        */}
+        <div className={split
+          ? 'flex-1 min-h-0 overflow-y-auto p-5 lg:p-0 lg:overflow-hidden lg:grid lg:grid-cols-[minmax(0,1fr)_23rem] lg:grid-rows-[minmax(0,1fr)]'
+          : 'flex-1 overflow-y-auto p-5 space-y-4'}
+        >
+          {split ? <div className="mb-4 lg:mb-0 lg:min-h-0 lg:overflow-y-auto lg:p-5">{top}</div> : top}
 
+          <div className={split
+            ? 'contents space-y-4 lg:block lg:min-h-0 lg:overflow-y-auto lg:p-5 lg:border-l lg:border-slate-200'
+            : 'space-y-4'}
+          >
           {/* 미리보기 — 길면 아래로 민다. 1mm = 5px (실제보다 조금 크게) */}
-          <div className="space-y-1.5">
+          <div className={`space-y-1.5 ${split ? 'print-preview-pin' : ''}`}>
             <div className="max-h-[46vh] overflow-y-auto rounded-lg border border-slate-200 bg-slate-100 p-3">
               {/* 스티커 용지: 위쪽의 찍을 수 없는 자리까지 넣어 한 장 모양으로 보여준다 */}
               <div
@@ -561,6 +575,7 @@ export default function PrintPanel({
               )}
             </div>
           )}
+          </div>
         </div>
 
         {/* 진행 표시 */}

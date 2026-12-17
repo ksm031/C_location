@@ -246,7 +246,7 @@ export default function BarcodePrintPage() {
                 <button type="button" onClick={() => setItems(prev => prev.map(i => ({ ...i, qty: 0 })))} className="text-slate-400 hover:text-slate-600 underline">모두 0장</button>
               </span>
             </div>
-            <ul className="max-h-[38vh] overflow-y-auto rounded-lg border border-slate-200 divide-y divide-slate-100" aria-label="인쇄할 상품 목록">
+            <ul className="rounded-lg border border-slate-200 divide-y divide-slate-100" aria-label="인쇄할 상품 목록">
               {items.map(item => {
                 const qty = normalizeLabelQty(item.qty);
                 const isCurrent = item.barcode === current?.barcode;
@@ -360,7 +360,7 @@ export default function BarcodePrintPage() {
 
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-white md:bg-slate-100 md:py-4">
-      <div className="flex-1 min-h-0 w-full max-w-2xl mx-auto flex flex-col bg-white md:rounded-2xl md:shadow-sm md:border md:border-slate-200">
+      <div className={`flex-1 min-h-0 w-full ${mode === 'list' && list ? 'max-w-2xl lg:max-w-5xl' : 'max-w-2xl'} mx-auto flex flex-col bg-white md:rounded-2xl md:shadow-sm md:border md:border-slate-200`}>
         {mode === 'list' ? (
           <PrintPanel
             render={renderCurrent}
@@ -368,6 +368,7 @@ export default function BarcodePrintPage() {
             fileName={`barcode_${currentCode || 'label'}`}
             top={<div className="space-y-3">{modeTabs}{listForm}</div>}
             labelPaper
+            split={!!list}
             emptyText="페이지를 붙여넣으면 상품 목록과 미리보기가 나옵니다"
           />
         ) : (
