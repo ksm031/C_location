@@ -29,25 +29,25 @@ import { HEAD_WIDTH_DOTS, DOTS_PER_MM, packRgba, toRgba } from '../printer/bitma
 import { qrMatrix, QR_QUIET_MODULES } from './qr.js';
 import { groupLocations } from './labelData.js';
 
-const PAD_X = 10;             // 양 끝 여백 (끝 dot 은 잘 안 찍히는 경우가 있다)
+export const PAD_X = 10;      // 양 끝 여백 (끝 dot 은 잘 안 찍히는 경우가 있다)
 /** 인쇄 폭 범위 (dots). 이보다 좁으면 QR 과 로케이션 한 줄이 들어가지 않는다. */
 export const MIN_WIDTH_DOTS = 25 * DOTS_PER_MM;
 export const MAX_WIDTH_DOTS = HEAD_WIDTH_DOTS;
 // 그리는 동안의 폭. renderLabel() 이 시작할 때 정한다 (그리기는 동기라 겹쳐 돌지 않는다).
 let W = HEAD_WIDTH_DOTS;
 let CW = W - PAD_X * 2;       // 내용 폭
-const PAD_TOP = 14;
-const PAD_BOTTOM = 14;
+export const PAD_TOP = 14;
+export const PAD_BOTTOM = 14;
 
-const SANS = '"Pretendard","Noto Sans KR","Noto Sans CJK KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif';
-const MONO = 'ui-monospace,"SF Mono","Roboto Mono",Menlo,Consolas,"DejaVu Sans Mono",monospace';
-const font = (px, family = SANS, weight = 700) => `${weight} ${px}px ${family}`;
+export const SANS = '"Pretendard","Noto Sans KR","Noto Sans CJK KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif';
+export const MONO = 'ui-monospace,"SF Mono","Roboto Mono",Menlo,Consolas,"DejaVu Sans Mono",monospace';
+export const font = (px, family = SANS, weight = 700) => `${weight} ${px}px ${family}`;
 
 /**
  * 폭에 맞춰 줄바꿈. 넘치면 마지막 줄 끝에 …
  * 줄 뒤쪽에 띄어쓰기가 있으면 거기서 끊고(숫자·단어가 쪼개지지 않게), 없으면 글자 단위로 끊는다.
  */
-function wrapText(ctx, text, maxWidth, maxLines) {
+export function wrapText(ctx, text, maxWidth, maxLines) {
   const lines = [];
   let rest = String(text).trim();
   while (rest && lines.length < maxLines) {
@@ -76,7 +76,7 @@ function fitText(ctx, text, maxWidth) {
 }
 
 /** 글자 단위로 폭에 맞춰 끊는다 (바코드 값 — 단어 경계가 없다) */
-function chunkText(ctx, text, maxWidth) {
+export function chunkText(ctx, text, maxWidth) {
   const lines = [];
   let line = '';
   for (const ch of String(text)) {
@@ -88,7 +88,7 @@ function chunkText(ctx, text, maxWidth) {
 }
 
 /** QR 무늬. (x, y) 는 첫 모듈 위치 — 둘레 여백은 호출 쪽이 비워 둔다 */
-function drawQr(ctx, rows, x, y, dots) {
+export function drawQr(ctx, rows, x, y, dots) {
   rows.forEach((row, r) => {
     let run = 0;
     for (let c = 0; c <= row.length; c++) {
@@ -311,26 +311,40 @@ function paint(ctx, data) {
  * @returns {{ bitmap, lengthMm, widthMm }}  bitmap = 1비트 그림 (폭 = widthDots)
  */
 export function renderLabel(data, { widthDots = HEAD_WIDTH_DOTS } = {}) {
-  W = Math.max(MIN_WIDTH_DOTS, Math.min(MAX_WIDTH_DOTS, Math.round(Number(widthDots) || HEAD_WIDTH_DOTS)));
+  W = clampWidthDots(widthDots);
   CW = W - PAD_X * 2;
+  return rasterize(W, (ctx) => paint(ctx, data));
+}
 
+/** 인쇄 폭을 허용 범위(25~48mm)로 맞춘다 */
+export function clampWidthDots(widthDots) {
+  return Math.max(MIN_WIDTH_DOTS, Math.min(MAX_WIDTH_DOTS, Math.round(Number(widthDots) || HEAD_WIDTH_DOTS)));
+}
+
+/**
+ * 그리기 함수 → 1비트 그림. 길이는 내용만큼 (연속 용지).
+ * @param {number} width                    폭 (dots)
+ * @param {(ctx) => number} paintFn         그리고 끝난 y(= 높이)를 돌려준다. 두 번 불린다
+ * @returns {{ bitmap, lengthMm, widthMm }}
+ */
+export function rasterize(width, paintFn) {
   // 1) 높이 재기: 작은 캔버스에 한 번 그려 본다 (밖으로 나간 부분은 버려진다)
   const probe = document.createElement('canvas');
-  probe.width = W;
+  probe.width = width;
   probe.height = 8;
-  const height = paint(probe.getContext('2d'), data);
+  const height = paintFn(probe.getContext('2d'));
 
   // 2) 실제 그리기
   const canvas = document.createElement('canvas');
-  canvas.width = W;
+  canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, W, height);
-  paint(ctx, data);
+  ctx.fillRect(0, 0, width, height);
+  paintFn(ctx);
 
-  const bitmap = packRgba(ctx.getImageData(0, 0, W, height).data, W, height);
-  return { bitmap, lengthMm: height / DOTS_PER_MM, widthMm: W / DOTS_PER_MM };
+  const bitmap = packRgba(ctx.getImageData(0, 0, width, height).data, width, height);
+  return { bitmap, lengthMm: height / DOTS_PER_MM, widthMm: width / DOTS_PER_MM };
 }
 
 /** 1비트 그림을 캔버스에 그린다 (미리보기 · 이미지 저장) */

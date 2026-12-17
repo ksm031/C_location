@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import { sb } from '../lib/supabase';
 import { parseText } from '../lib/parser';
 import { clearImgCache } from '../lib/imageUtils';
@@ -19,6 +19,15 @@ import StockCheckModal from './StockCheckModal';
 import MemoModal from './MemoModal';
 import ErrorBoundary from './ErrorBoundary';
 
+// 바코드 인쇄 탭은 프린터 코드를 끌고 오므로 처음 열 때 불러온다
+const BarcodePrintPage = lazy(() => import('./BarcodePrintPage'));
+
+/** 화면 위의 탭 */
+const VIEWS = [
+  { id: 'list',    label: '목록' },
+  { id: 'barcode', label: '바코드 인쇄' },
+];
+
 export default function Layout({ user, onLogout }) {
   const [analyses, setAnalyses]     = useState([]);   // DB에서 불러온 분석 목록
   const [checks, setChecks]         = useState({});   // { analysis_id: { location_code: {result, checked_by} } }
@@ -28,6 +37,8 @@ export default function Layout({ user, onLogout }) {
   const [pendingOpen, setPendingOpen] = useState(null); // 확장의 '진행 상황 열기' 보류 요청
   const [showMemo, setShowMemo]   = useState(false);
   const [showStock, setShowStock] = useState(false); // 재고조사 등록 모달
+  const [view, setView]           = useState('list'); // 'list' | 'barcode' (위쪽 탭)
+  const [barcodeOpened, setBarcodeOpened] = useState(false); // 한 번 열면 입력값이 남게 계속 둔다
   const [loadingInit, setLoadingInit] = useState(true);
   const [search, setSearch]         = useState('');   // 사이드바 검색어
   const [stars, setStars]           = useState({});   // { analysis_id: { location_code: true } }
@@ -66,6 +77,7 @@ export default function Layout({ user, onLogout }) {
     setPendingOpen(null);
     if (hit) {
       setSelected(hit.id);
+      setView('list');
       setDeletedNotice(false);
       return;
     }
@@ -405,8 +417,35 @@ export default function Layout({ user, onLogout }) {
         </div>
       </header>
 
-      {/* ── 본문 ── */}
-      <div className="flex flex-1 overflow-hidden">
+      {/* ── 탭 ── */}
+      <nav className="flex bg-white border-b border-slate-200 flex-shrink-0 px-2 md:px-4" aria-label="화면 선택">
+        {VIEWS.map(v => (
+          <button
+            key={v.id}
+            onClick={() => { setView(v.id); if (v.id === 'barcode') setBarcodeOpened(true); }}
+            aria-current={view === v.id ? 'page' : undefined}
+            className={`px-3 md:px-4 py-2 text-xs md:text-sm font-medium border-b-2 -mb-px transition-colors ${
+              view === v.id ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-500 hover:text-slate-700'
+            }`}
+          >
+            {v.label}
+          </button>
+        ))}
+      </nav>
+
+      {/* ── 바코드 인쇄 탭 ── */}
+      {barcodeOpened && (
+        <div className={view === 'barcode' ? 'flex flex-1 min-h-0 flex-col' : 'hidden'}>
+          <ErrorBoundary>
+            <Suspense fallback={<p className="p-6 text-center text-sm text-slate-400">불러오는 중...</p>}>
+              <BarcodePrintPage />
+            </Suspense>
+          </ErrorBoundary>
+        </div>
+      )}
+
+      {/* ── 본문 (목록 탭) ── */}
+      <div className={view === 'list' ? 'flex flex-1 overflow-hidden' : 'hidden'}>
         {/* 모바일: 선택 없을 때만 표시 / 데스크탑: 항상 표시 */}
         <div className={`${selected != null ? 'hidden ' : 'flex-1 '}md:flex-none md:block`}>
           <Sidebar
