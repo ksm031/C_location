@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { paintBitmap, MIN_WIDTH_DOTS } from '../lib/label/renderLabel';
 import { isIOS } from '../lib/printer/p50Ble';
 import { DOTS_PER_MM, placeOnHead } from '../lib/printer/bitmap';
-import { PRINTERS, printerById } from '../lib/printer/printers';
+import { PRINTERS, printerById, labelFeedFor } from '../lib/printer/printers';
 import { labelPaperPlan, MIN_LABEL_HEIGHT_MM, MAX_LABEL_HEIGHT_MM, MAX_LABEL_GAP_MM } from '../lib/label/labelPaper';
 import { notify } from '../lib/toast';
 
@@ -15,6 +15,7 @@ const SETTINGS_KEY = 'ps_print_settings';
  *   widthMm = 인쇄 폭. 헤드(48mm)보다 좁은 용지를 쓸 때 줄인다
  *   labelHeightMm · labelGapMm · labelTopMm = 스티커(갭 라벨) 용지의 치수 — 뜻은 lib/label/labelPaper.js.
  *             스티커에 찍는 화면(labelPaper)에서만 쓴다
+ *   labelSeek = (실험) 프린터의 틈 감지를 쓴다 — 이 선택지가 있는 프린터에서만 (printers.js 의 labelSeekOption)
  * 모두 실물로 맞춰야 하는 값이라 설정에서 바꿀 수 있게 둔다.
  */
 function loadSettings() {
@@ -128,9 +129,10 @@ export default function PrintPanel({
   const widthDots = Math.max(MIN_WIDTH_DOTS, Math.min(type.headDots, Math.round((Number(cfg.widthMm) || 0) * DOTS_PER_MM) || type.headDots));
 
   // 스티커 용지에 찍는 화면이면 그 치수 (연속 용지면 null)
+  const labelFeed = labelFeedFor(type, cfg);   // 'sensor' | 'seek' | 'pitch'
   const sticker = useMemo(
-    () => (labelPaper ? labelPaperPlan(cfg, type.labelFeed) : null),
-    [labelPaper, cfg, type.labelFeed],
+    () => (labelPaper ? labelPaperPlan(cfg, labelFeed) : null),
+    [labelPaper, cfg, labelFeed],
   );
   const pageDots = sticker?.pageDots ?? null;
 
@@ -254,7 +256,7 @@ export default function PrintPanel({
             </div>
             {label && (
               <p className="text-xs text-slate-400">
-                {`폭 ${Math.round(widthDots / DOTS_PER_MM)}mm × ${sticker ? `스티커 ${sticker.heightMm}mm${type.labelFeed === 'sensor' ? '' : ` (틈 ${sticker.gapMm}mm)`}` : `길이 ${totalMm}mm (뒤 여백 포함)`}${estSec != null ? ` · 약 ${estSec}초` : ''}${copies > 1 ? ` × ${copies}장` : ''}`}
+                {`폭 ${Math.round(widthDots / DOTS_PER_MM)}mm × ${sticker ? `스티커 ${sticker.heightMm}mm${labelFeed === 'pitch' ? ` (틈 ${sticker.gapMm}mm)` : ''}` : `길이 ${totalMm}mm (뒤 여백 포함)`}${estSec != null ? ` · 약 ${estSec}초` : ''}${copies > 1 ? ` × ${copies}장` : ''}`}
               </p>
             )}
             {label?.warning && (
@@ -297,9 +299,14 @@ export default function PrintPanel({
           </label>
 
           {/* 스티커 용지: 정해진 길이로만 내보내는 프린터는 시작 위치를 사람이 맞춰야 한다 */}
-          {sticker && type.labelFeed !== 'sensor' && (
+          {sticker && labelFeed === 'pitch' && (
             <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
-              인쇄 전에 스티커 끝(틈)을 절취선에 맞춰 주세요. 이 프린터는 틈을 감지하지 않고 스티커 한 장 길이만큼만 내보냅니다.
+              인쇄 전에 스티커 끝(틈)을 절취선에 맞춰 주세요. {type.labelSeekOption ? '지금은 틈을 감지하지 않고' : '이 프린터는 틈을 감지하지 않고'} 스티커 한 장 길이만큼만 내보냅니다.
+            </p>
+          )}
+          {sticker && labelFeed === 'seek' && (
+            <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+              틈 감지(실험)를 켰습니다. 프린터 본체가 라벨 모드여야 합니다. 스티커가 안 나오거나 자리가 어긋나면 프린터 설정에서 끄세요.
             </p>
           )}
 
@@ -366,8 +373,8 @@ export default function PrintPanel({
                         className="w-16 border border-slate-200 rounded-lg px-2 py-1 text-center text-sm bg-white"
                       />
                     </label>
-                    {/* 틈·위 여백은 정해진 길이로 내보내는 프린터에서만 쓴다 (틈을 감지하는 프린터는 스스로 맞춘다) */}
-                    {type.labelFeed !== 'sensor' && (
+                    {/* 틈은 정해진 길이로 내보낼 때만, 위 여백은 프린터가 스티커 시작점으로 되돌아가지 않을 수 있을 때 쓴다 */}
+                    {labelFeed === 'pitch' && (
                       <label className="flex items-center gap-2">
                         <span>틈(mm)</span>
                         <input
@@ -384,7 +391,7 @@ export default function PrintPanel({
                         />
                       </label>
                     )}
-                    {type.labelFeed !== 'sensor' && (
+                    {labelFeed !== 'sensor' && (
                       <label className="flex items-center gap-2">
                         <span>위 여백(mm)</span>
                         <input
@@ -402,10 +409,29 @@ export default function PrintPanel({
                     )}
                   </div>
                   <p className="text-xs text-slate-400">
-                    {type.labelFeed === 'sensor'
+                    {labelFeed === 'sensor'
                       ? '프린터가 스티커 사이 틈을 감지해 자리를 맞춥니다. 롤을 새로 끼운 뒤 첫 장은 어긋날 수 있습니다.'
+                      : labelFeed === 'seek'
+                      ? '인쇄 뒤 프린터가 다음 틈을 찾아 멈춥니다. 내용이 스티커 아래쪽으로 치우쳐 나오면 위 여백을 줄이고(0 까지), 다음 장으로 넘어가면 늘리세요.'
                       : '찍을수록 위치가 밀리면 틈을 조정하고, 아래쪽이 잘리면 위 여백을 늘리세요. 위 여백은 절취선에서 헤드까지의 거리라 그만큼 스티커 위쪽이 빕니다.'}
                   </p>
+                  {type.labelSeekOption && (
+                    <div className="pt-1 space-y-1">
+                      <label className="flex items-center gap-2 text-xs">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(cfg.labelSeek)}
+                          onChange={e => update({ labelSeek: e.target.checked })}
+                          className="accent-emerald-600"
+                        />
+                        <span>틈 감지 사용 (실험 · 라벨 모드)</span>
+                      </label>
+                      <p className="text-xs text-slate-400">
+                        프린터의 틈 감지 센서로 자리를 맞춥니다. 먼저 프린터 본체를 라벨 모드로 바꿔야 합니다 (용지 덮개를 열고 급지 버튼을 2초 이상).
+                        다음 틈까지 보내는 명령은 확인되지 않은 추정값이라 안 될 수 있습니다. 본체가 라벨 모드인 동안에는 연속 용지 인쇄(재고조사 라벨)가 달라질 수 있습니다.
+                      </p>
+                    </div>
+                  )}
                 </div>
               )}
               {!sticker && <label className="flex items-center gap-3">

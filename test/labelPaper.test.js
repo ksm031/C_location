@@ -6,9 +6,9 @@ import {
 } from '../src/lib/label/labelPaper.js';
 import { planSymbol, BAR_HEIGHT_DOTS } from '../src/lib/label/barcodeSymbol.js';
 import { labelMetrics, MIN_BAR_HEIGHT_DOTS, MAX_BAR_HEIGHT_DOTS } from '../src/lib/label/renderBarcodeLabel.js';
-import { PRINTERS } from '../src/lib/printer/printers.js';
+import { PRINTERS, printerById, labelFeedFor } from '../src/lib/printer/printers.js';
 import { buildJob as buildPeriPageJob } from '../src/lib/printer/peripageProtocol.js';
-import { buildEscPosJob } from '../src/lib/printer/escpos.js';
+import { buildEscPosJob, cmdFormFeed } from '../src/lib/printer/escpos.js';
 import { createBitmap } from '../src/lib/printer/bitmap.js';
 
 const sticker = (over = {}) => ({ ...LABEL_PAPER_DEFAULTS, ...over });
@@ -147,4 +147,40 @@ test('기호 크기 한도: 막대 높이와 QR 한 칸 크기를 줄일 수 있
   assert.equal(planSymbol('8801234567890', 'qr', 384, { qrMaxModuleDots: 2 }).moduleDots, 2);
   assert.equal(planSymbol('8801234567890', 'qr', 384, { qrMaxModuleDots: 0 }).moduleDots, 2, '2dot 아래로는 안 내려간다');
   assert.deepEqual(planSymbol('8801234567890', 'qr', 384, { qrMaxModuleDots: 7 }), big);
+});
+
+test('틈 감지(실험): 위 여백은 남기고 이송은 프린터에 맡긴다', () => {
+  assert.deepEqual(labelPaperPlan(sticker(), 'seek'), { paper: 'gap', pageDots: 144, feedDots: 0, heightMm: 30, gapMm: 2, topMm: 12 });
+  // 프린터가 스티커 시작점으로 되돌아가는 것이 확인되면 위 여백 0 → 한 장 전체에 찍는다
+  assert.equal(labelPaperPlan(sticker({ labelTopMm: 0 }), 'seek').pageDots, 240);
+  // 그림은 어떤 위 여백에서도 스티커 한 장을 넘지 않는다
+  for (const labelTopMm of [0, 5, 12, 99]) {
+    const plan = labelPaperPlan(sticker({ labelTopMm }), 'seek');
+    assert.ok(plan.pageDots + plan.topMm * 8 <= 240);
+    assert.ok(plan.pageDots >= MIN_PRINT_AREA_MM * 8);
+  }
+});
+
+test('틈 감지(실험)는 선택지가 있는 프린터에서, 켰을 때만 쓴다 — 기본은 꺼짐', () => {
+  assert.deepEqual(PRINTERS.filter(p => p.labelSeekOption).map(p => p.id), ['bixolon']);
+  const bx = printerById('bixolon');
+  assert.equal(bx.defaults.labelSeek, false);
+  assert.equal(labelFeedFor(bx, bx.defaults), 'pitch');
+  assert.equal(labelFeedFor(bx, { ...bx.defaults, labelSeek: true }), 'seek');
+  assert.equal(labelFeedFor(bx, undefined), 'pitch');
+  // 선택지가 없는 프린터는 설정에 값이 섞여 들어와도 바뀌지 않는다
+  assert.equal(labelFeedFor(printerById('peripage'), { labelSeek: true }), 'pitch');
+  assert.equal(labelFeedFor(printerById('p50'), { labelSeek: true }), 'sensor');
+});
+
+test('틈 감지(실험) 작업: 그림 뒤에 고정 이송 없이 FF 하나', () => {
+  const plan = labelPaperPlan(sticker(), 'seek');
+  const chunks = buildEscPosJob(createBitmap(384, plan.pageDots), { feedAfterDots: plan.feedDots, paper: plan.paper });
+  assert.deepEqual([...chunks.at(-1)], [0x0c]);
+  assert.deepEqual([...cmdFormFeed()], [0x0c]);
+  assert.equal(chunks.filter(c => c[0] === 0x1b && c[1] === 0x4a).length, 0, 'ESC J 이송이 없어야 한다');
+  assert.equal(chunks.filter(c => c.length === 1 && c[0] === 0x0c).length, 1);
+  // 연속 용지·고정 길이 작업에는 FF 가 끼지 않는다
+  const plain = buildEscPosJob(createBitmap(384, 144), { feedAfterDots: 112 });
+  assert.equal(plain.filter(c => c.length === 1 && c[0] === 0x0c).length, 0);
 });

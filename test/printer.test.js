@@ -345,6 +345,17 @@ test('ESC/POS: 작업 = 초기화 + 띠들 + 이송, 띠를 이으면 원본 그
   assert.equal(buildEscPosJob(bm).length, 1 + 3);
 });
 
+test('ESC/POS: 갭 용지(실험)는 매 장 끝에 FF 를 보낸다', async () => {
+  const bm = stripes(384, 10);
+  const written = [];
+  await sendEscPosJob(async (b) => { written.push([...b]); }, bm, { copies: 2, paper: 'gap' });
+  assert.deepEqual(written.map(b => b[0]), [0x1b, 0x1d, 0x0c, 0x1b, 0x1d, 0x0c]);
+  // paper 를 안 주면 연속 용지 — FF 없음
+  const plain = [];
+  await sendEscPosJob(async (b) => { plain.push([...b]); }, bm, { copies: 1 });
+  assert.deepEqual(plain.map(b => b[0]), [0x1b, 0x1d]);
+});
+
 test('ESC/POS 전송: 순서대로 다 보내고 진행률을 알린다', async () => {
   const bm = stripes(384, 100);
   const expected = buildEscPosJob(bm, { feedAfterDots: 40 });

@@ -13,6 +13,13 @@
  *             라벨 위쪽 topMm 만큼은 찍을 수 없다. 그 아래에만 찍고,
  *             남은 길이(틈 + topMm)를 더 내보내 다음 틈을 다시 절취선에 놓는다.
  *
+ *   'seek'    (실험) 프린터가 틈을 찾기는 하는데, 찍기 전에 스티커 시작점으로 되돌아가는지는
+ *             모르는 경우 (Bixolon 의 라벨 모드). 이송은 프린터에 맡기되 위 여백은 남겨서,
+ *             되돌아가지 않더라도 그림이 다음 장으로 넘어가지 않게 한다.
+ *             되돌아가는 것이 확인되면 위 여백을 0 으로 두면 된다.
+ *
+ * 'pitch' 의 치수:
+ *
  *                 ┌──────────── 라벨 높이 ────────────┐┌ 틈 ┐
  *                 │  topMm (빈 자리) │   인쇄 영역      ││    │
  *                 └──────────────────┴─────────────────┘└────┘
@@ -44,7 +51,7 @@ const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
  *
  * @param {object} cfg        프린터 설정 { labelHeightMm, labelGapMm, labelTopMm }
  *                            입력 중에는 빈 문자열이 올 수 있다 → 기본값으로 본다
- * @param {'sensor'|'pitch'} labelFeed
+ * @param {'sensor'|'seek'|'pitch'} labelFeed
  * @returns {
  *   paper: 'gap' | 'continuous'   드라이버에 넘길 용지 종류
  *   pageDots   그림 높이 (이 높이에 딱 맞춰 그린다)
@@ -64,6 +71,9 @@ export function labelPaperPlan(cfg, labelFeed) {
   }
   const topMm = clamp(num(cfg?.labelTopMm, d.labelTopMm), 0, Math.max(0, heightMm - MIN_PRINT_AREA_MM));
   const topDots = Math.round(topMm * DOTS_PER_MM);
+  if (labelFeed === 'seek') {
+    return { paper: 'gap', pageDots: heightDots - topDots, feedDots: 0, heightMm, gapMm, topMm };
+  }
   return { paper: 'continuous', pageDots: heightDots - topDots, feedDots: gapDots + topDots, heightMm, gapMm, topMm };
 }
 

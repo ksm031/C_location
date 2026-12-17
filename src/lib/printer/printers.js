@@ -12,6 +12,9 @@
  * labelFeed = 스티커(갭 라벨) 용지에서 다음 장의 자리를 맞추는 방법 (lib/label/labelPaper.js)
  *   'sensor'  프린터가 틈을 감지한다 — print() 에 paper: 'gap' 을 넘긴다
  *   'pitch'   틈 감지 명령을 확인하지 못했다 — 라벨 높이 + 틈만큼 정해진 길이로 내보낸다
+ *
+ * labelSeekOption = 설정에 "틈 감지 사용 (실험)" 을 보여준다. 켜면(설정의 labelSeek) labelFeed 대신
+ *   'seek' 으로 찍는다: print() 에 paper: 'gap' 을 넘기고, 위 여백은 그대로 남긴다
  */
 import { printer as p50, bluetoothSupport } from './p50Ble.js';
 import { bixolon, serialSupport } from './escposSerial.js';
@@ -58,9 +61,13 @@ export const PRINTERS = [
     rowsPerSecond: null,               // 완료 신호도, 믿을 만한 속도 값도 없다 → 시간 표시 생략
     density: null,
     labelFeed: 'pitch',                // 라벨 모드의 이송 명령을 공식 문서에서 확인하지 못했다
-    defaults: { feedMm: 12, widthMm: 48, align: 'center', ...LABEL_PAPER_DEFAULTS },
+    labelSeekOption: true,             // 본체에 틈 감지(라벨 모드)가 있다. 다음 틈으로 보내는 명령은 FF 로 추정 — 실기기 확인 전
+    defaults: { feedMm: 12, widthMm: 48, align: 'center', labelSeek: false, ...LABEL_PAPER_DEFAULTS },
     doneText: '라벨을 프린터로 보냈습니다',
   },
 ];
 
 export const printerById = (id) => PRINTERS.find(p => p.id === id) ?? PRINTERS[0];
+
+/** 스티커 용지에서 실제로 쓸 방법 — 프린터의 기본 방법에 사용자의 "틈 감지 사용 (실험)" 설정을 반영한다 */
+export const labelFeedFor = (printer, cfg) => (printer.labelSeekOption && cfg?.labelSeek ? 'seek' : printer.labelFeed);

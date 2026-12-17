@@ -47,18 +47,27 @@ export function cmdFeedDots(dots) {
 }
 
 /**
+ * FF — 라벨 모드에서 다음 라벨(틈)까지 내보낸다고 **추정**하는 명령. 실험용이다.
+ * Bixolon 명령 매뉴얼에서 확인한 것은 "FF = 페이지 모드의 폼 피드"까지이고,
+ * 라벨 모드에서의 동작은 실기기로 확인해야 한다 (THIRD_PARTY.md).
+ */
+export const cmdFormFeed = () => Uint8Array.of(0x0c);
+
+/**
  * 라벨 한 장 → 보낼 조각들. 조각 하나하나가 완결된 명령이다.
  * @param {object} bitmap                 헤드 폭에 맞춘 1비트 그림
  * @param {object} opts
  * @param {number} opts.feedAfterDots     인쇄 뒤에 더 내보낼 길이 (절취 위치까지)
+ * @param {'continuous'|'gap'} opts.paper 'gap' 이면 끝에 FF 를 붙여 다음 틈까지 가게 한다 (실험)
  */
-export function buildEscPosJob(bitmap, { feedAfterDots = 0 } = {}) {
+export function buildEscPosJob(bitmap, { feedAfterDots = 0, paper = 'continuous' } = {}) {
   const chunks = [cmdInit()];
   for (let y = 0; y < bitmap.heightDots; y += BAND_ROWS) {
     chunks.push(cmdRasterBand(bitmap, y, Math.min(BAND_ROWS, bitmap.heightDots - y)));
   }
   const feed = cmdFeedDots(feedAfterDots);
   if (feed.length > 0) chunks.push(feed);
+  if (paper === 'gap') chunks.push(cmdFormFeed());
   return chunks;
 }
 
@@ -71,11 +80,12 @@ export function buildEscPosJob(bitmap, { feedAfterDots = 0 } = {}) {
  * @param {object} opts
  * @param {number}      opts.copies
  * @param {number}      opts.feedAfterDots
+ * @param {string}      opts.paper        'continuous' | 'gap' (buildEscPosJob 참고)
  * @param {AbortSignal} opts.signal       조각 사이에서만 멈춘다 (명령 중간에 끊지 않는다)
  * @param {function}    opts.onProgress   ({ phase: 'transfer', sent, total, copy })
  */
-export async function sendEscPosJob(write, bitmap, { copies = 1, feedAfterDots = 0, signal, onProgress } = {}) {
-  const chunks = buildEscPosJob(bitmap, { feedAfterDots });
+export async function sendEscPosJob(write, bitmap, { copies = 1, feedAfterDots = 0, paper = 'continuous', signal, onProgress } = {}) {
+  const chunks = buildEscPosJob(bitmap, { feedAfterDots, paper });
   const total = chunks.reduce((n, c) => n + c.length, 0);
   const count = Math.max(1, Math.round(copies) || 1);
   for (let copy = 1; copy <= count; copy++) {
