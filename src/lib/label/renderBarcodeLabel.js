@@ -1,18 +1,19 @@
 /**
  * 바코드 라벨 그리기 (브라우저 캔버스) — 바코드 인쇄 탭. 50×30mm 스티커 한 장에 맞춘다.
  *
- *        상품명            한 줄 — 길면 뒤를 자른다 (…)
- *      ▌▌▌ 바코드 ▌▌▌
+ *        상품명            두 줄까지 — 넘치면 뒤를 자른다 (…)
+ *      ▌▌▌ 바코드 ▌▌▌     막대 높이는 남는 자리에 맞춰 늘이고 줄인다 (5~15mm)
  *      바코드 값(글자)
  *         설명             한 줄 — 길면 뒤를 자른다 (…)
  *
  * 모두 가운데 정렬. 비워 둔 칸은 그 줄 없이 위아래가 붙는다.
  * 가로 = 인쇄 폭. 세로 = 정해진 높이(pageDots)에 딱 맞춘다:
- *   안 들어가면 글자·막대를 단계별로 줄이고, 자리가 남으면 막대를 키운 뒤 위아래로 나눈다.
+ *   막대를 가장 낮게 해도 안 들어가면 글자를 단계별로 줄이고, 그래도 안 되면 상품명을 한 줄로 자른다.
+ *   남는 자리는 위아래로 나눈다.
  */
 import {
   PAD_X, PAD_TOP, PAD_BOTTOM, SANS, MONO, font,
-  fitText, chunkText, drawQr, rasterize, measureHeight, rasterizeFixed, clampWidthDots,
+  fitText, wrapText, chunkText, drawQr, rasterize, measureHeight, rasterizeFixed, clampWidthDots,
 } from './renderLabel.js';
 import { planSymbol, BAR_HEIGHT_DOTS } from './barcodeSymbol.js';
 import { fitSteps } from './labelPaper.js';
@@ -20,8 +21,9 @@ import { fitSteps } from './labelPaper.js';
 /** 스티커 용지의 위아래 여백 (dots). 모서리가 둥글어 끝까지 붙이지 않는다 */
 const PAGE_PAD = 8;
 
-/** 자리가 남을 때 막대를 키우는 한도 (dots) = 15mm */
-const MAX_BAR_HEIGHT_DOTS = 120;
+/** 막대 높이 범위 (dots): 자리가 모자라면 5mm 까지 줄이고, 남으면 15mm 까지 키운다 */
+export const MIN_BAR_HEIGHT_DOTS = 40;
+export const MAX_BAR_HEIGHT_DOTS = 120;
 
 /**
  * 글자·막대 크기 (dots). scale 1 = 30mm 스티커 한 장을 다 쓸 때 네 줄이 모두 들어가는 크기.
@@ -39,7 +41,7 @@ export function labelMetrics(scale = 1, { padTop = PAD_TOP, padBottom = PAD_BOTT
     descPx: s(20, 15),
     descLine: s(26, 19),
     gap: s(10, 4),                          // 줄 묶음 사이
-    barHeightDots: s(BAR_HEIGHT_DOTS, 40),
+    barHeightDots: s(BAR_HEIGHT_DOTS, MIN_BAR_HEIGHT_DOTS),   // 높이가 정해지지 않았을 때만 쓴다
     padTop,
     padBottom,
   };
@@ -73,10 +75,11 @@ function drawBars(ctx, bits, x, y, moduleDots, height) {
 
 /**
  * 라벨 전체를 그리고 끝난 y 를 돌려준다 (높이 재기와 실제 그리기에 같이 쓴다).
- * @param {object} m    labelMetrics() 결과
- * @param {number} top  그리기 시작할 y (스티커 용지에서 세로 가운데로 내릴 때)
+ * @param {object} m          labelMetrics() 결과
+ * @param {number} top        그리기 시작할 y (스티커 용지에서 세로 가운데로 내릴 때)
+ * @param {number} nameLines  상품명 줄 수 한도 (1 | 2)
  */
-function paint(ctx, spec, symbol, W, m, top = 0) {
+function paint(ctx, spec, symbol, W, m, top = 0, nameLines = 2) {
   const CW = W - PAD_X * 2;
   const cx = W / 2;
   ctx.fillStyle = '#000';
@@ -95,8 +98,12 @@ function paint(ctx, spec, symbol, W, m, top = 0) {
   if (spec.name) {
     gap();
     ctx.font = font(m.namePx);
-    ctx.fillText(fitText(ctx, spec.name, CW), cx, y + m.nameLine / 2);
-    y += m.nameLine;
+    // 한 줄이면 글자 단위로 끝까지 채우고, 두 줄이면 띄어쓰기에서 줄을 바꾼다
+    const lines = nameLines > 1 ? wrapText(ctx, spec.name, CW, nameLines) : [fitText(ctx, spec.name, CW)];
+    for (const line of lines) {
+      ctx.fillText(line, cx, y + m.nameLine / 2);
+      y += m.nameLine;
+    }
   }
 
   if (symbol?.kind === '1d') {
@@ -162,29 +169,28 @@ export function renderBarcodeLabel(spec, { widthDots, pageDots } = {}) {
     return symbol?.warning ? { ...out, warning: symbol.warning } : out;
   }
 
-  // 큰 것부터 줄여 가며 처음 들어가는 크기로 그린다
+  // 앞 단계부터 시도해 처음 들어가는 것으로 그린다. 막대는 가장 낮게 놓고 재 본 뒤 남는 자리만큼 키운다
   const H = Math.round(pageDots);
   const tried = new Set();
   for (const step of fitSteps(s.type === 'qr')) {
     const m = labelMetrics(step.scale, { padTop: PAGE_PAD, padBottom: PAGE_PAD });
-    const symbol = planSymbol(s.barcode, s.type, W, { barHeightDots: m.barHeightDots, qrMaxModuleDots: step.qrMaxModuleDots });
+    const symbol = planSymbol(s.barcode, s.type, W, { barHeightDots: MIN_BAR_HEIGHT_DOTS, qrMaxModuleDots: step.qrMaxModuleDots });
     if (symbol?.error) return { error: symbol.error };
     // QR 크기 한도를 낮춰도 실제 크기가 그대로면 다시 재 볼 필요가 없다
     if (symbol?.kind === 'qr') {
-      const key = `${step.scale}/${symbol.moduleDots}`;
+      const key = `${step.nameLines}/${step.scale}/${symbol.moduleDots}`;
       if (tried.has(key)) continue;
       tried.add(key);
     }
-    let height = measureHeight(W, (ctx) => paint(ctx, s, symbol, W, m));
+    let height = measureHeight(W, (ctx) => paint(ctx, s, symbol, W, m, 0, step.nameLines));
     if (height > H) continue;
-    // 자리가 남으면 막대를 키운다 (높을수록 스캐너가 잘 읽는다)
     if (symbol?.kind === '1d') {
-      const grow = Math.min(H - height, Math.max(0, MAX_BAR_HEIGHT_DOTS - symbol.heightDots));
+      const grow = Math.min(H - height, MAX_BAR_HEIGHT_DOTS - symbol.heightDots);
       symbol.heightDots += grow;
       height += grow;
     }
     const top = Math.floor((H - height) / 2);
-    const out = rasterizeFixed(W, H, (ctx) => paint(ctx, s, symbol, W, m, top));
+    const out = rasterizeFixed(W, H, (ctx) => paint(ctx, s, symbol, W, m, top, step.nameLines));
     return symbol?.warning ? { ...out, warning: symbol.warning } : out;
   }
   return { error: '내용이 스티커 한 장에 다 들어가지 않습니다. 바코드 값을 줄이거나 스티커 높이·위 여백 설정을 확인해 주세요.' };

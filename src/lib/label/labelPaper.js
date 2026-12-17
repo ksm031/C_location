@@ -67,25 +67,43 @@ export function labelPaperPlan(cfg, labelFeed) {
   return { paper: 'continuous', pageDots: heightDots - topDots, feedDots: gapDots + topDots, heightMm, gapMm, topMm };
 }
 
+/** 이 배율 밑으로는 글자가 작아서, 상품명을 두 줄로 두기보다 한 줄로 자르는 쪽을 먼저 시도한다 */
+const READABLE_SCALE = 0.7;
+
 /**
- * 정해진 높이에 넣으려고 줄여 보는 순서. 앞에서부터 시도해 처음 들어가는 것을 쓴다.
+ * 글자 배율(과 QR 한 칸 크기)을 줄여 보는 순서.
  *
  * QR 은 스캔이 먼저다: 한 칸 4dot(0.5mm) 이상을 지키는 동안은 글자를 줄이고(0.7배까지),
  * 그래도 안 되면 3dot 로 내리고, 그 다음에야 글자를 더 줄인다.
  * 2dot 는 맨 마지막에만 허용한다 (스캔 한계에 가깝다).
- *
- * @param {boolean} isQr
- * @returns {{ scale: number, qrMaxModuleDots?: number }[]}
  */
-export function fitSteps(isQr) {
+function sizeSteps(isQr) {
   const scales = [1, 0.9, 0.8, 0.7, 0.6, 0.5];
   if (!isQr) return scales.map(scale => ({ scale }));
-  const readable = scales.filter(s => s >= 0.7);
-  const small = scales.filter(s => s < 0.7);
+  const readable = scales.filter(s => s >= READABLE_SCALE);
+  const small = scales.filter(s => s < READABLE_SCALE);
   const steps = [];
   for (const scale of readable) for (let m = 7; m >= 4; m--) steps.push({ scale, qrMaxModuleDots: m });
   for (const scale of readable) steps.push({ scale, qrMaxModuleDots: 3 });
   for (const scale of small) for (let m = 7; m >= 3; m--) steps.push({ scale, qrMaxModuleDots: m });
   steps.push({ scale: scales[scales.length - 1], qrMaxModuleDots: 2 });
   return steps;
+}
+
+/**
+ * 정해진 높이에 넣으려고 시도하는 순서. 앞에서부터 시도해 처음 들어가는 것을 쓴다.
+ * (1차원 바코드의 막대 높이는 여기 없다 — 단계마다 남는 자리에 맞춰 늘이고 줄인다.)
+ *
+ *   1) 상품명 두 줄 — 글자가 읽을 만한 크기(0.7배 이상)인 동안
+ *   2) 상품명 한 줄(길면 자름) — 큰 글자부터 가장 작은 글자까지
+ *
+ * @param {boolean} isQr
+ * @returns {{ scale: number, nameLines: 1|2, qrMaxModuleDots?: number }[]}
+ */
+export function fitSteps(isQr) {
+  const sizes = sizeSteps(isQr);
+  return [
+    ...sizes.filter(s => s.scale >= READABLE_SCALE).map(s => ({ ...s, nameLines: 2 })),
+    ...sizes.map(s => ({ ...s, nameLines: 1 })),
+  ];
 }

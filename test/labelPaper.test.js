@@ -5,7 +5,7 @@ import {
   MIN_LABEL_HEIGHT_MM, MAX_LABEL_HEIGHT_MM, MAX_LABEL_GAP_MM, MIN_PRINT_AREA_MM,
 } from '../src/lib/label/labelPaper.js';
 import { planSymbol, BAR_HEIGHT_DOTS } from '../src/lib/label/barcodeSymbol.js';
-import { labelMetrics } from '../src/lib/label/renderBarcodeLabel.js';
+import { labelMetrics, MIN_BAR_HEIGHT_DOTS, MAX_BAR_HEIGHT_DOTS } from '../src/lib/label/renderBarcodeLabel.js';
 import { PRINTERS } from '../src/lib/printer/printers.js';
 import { buildJob as buildPeriPageJob } from '../src/lib/printer/peripageProtocol.js';
 import { createBitmap } from '../src/lib/printer/bitmap.js';
@@ -79,34 +79,40 @@ test('프린터마다 스티커 용지의 자리 맞춤 방법과 기본 치수�
   }
 });
 
-test('줄여 보는 순서: 큰 것부터. QR 은 4dot 를 지키려고 글자를 먼저 줄이고, 2dot 는 맨 마지막에만', () => {
+test('맞춰 보는 순서: 상품명 두 줄을 읽을 만한 크기까지 먼저, 그 다음 한 줄로', () => {
   const plain = fitSteps(false);
-  assert.equal(plain[0].scale, 1);
-  assert.ok(plain.every((s, i) => i === 0 || s.scale < plain[i - 1].scale), '점점 작게');
+  assert.deepEqual(plain.map(s => [s.nameLines, s.scale]), [
+    [2, 1], [2, 0.9], [2, 0.8], [2, 0.7],
+    [1, 1], [1, 0.9], [1, 0.8], [1, 0.7], [1, 0.6], [1, 0.5],
+  ]);
   assert.ok(plain.every(s => s.qrMaxModuleDots === undefined));
-
-  const qr = fitSteps(true);
-  const at = (scale, m) => qr.findIndex(s => s.scale === scale && s.qrMaxModuleDots === m);
-  assert.deepEqual(qr.slice(0, 5).map(s => [s.scale, s.qrMaxModuleDots]), [[1, 7], [1, 6], [1, 5], [1, 4], [0.9, 7]]);
-  assert.ok(at(0.7, 4) < at(1, 3), '글자를 0.7배까지 줄여서라도 QR 4dot 를 먼저 지킨다');
-  assert.ok(at(0.7, 3) < at(0.6, 7), 'QR 3dot 가 글자를 더 줄이는 것보다 먼저');
-  assert.equal(qr.findIndex(s => s.qrMaxModuleDots === 2), qr.length - 1);
-  assert.equal(qr[qr.length - 1].scale, plain[plain.length - 1].scale);
-  // 같은 조합을 두 번 시도하지 않고, 빠진 조합도 없다
-  const keys = qr.map(s => `${s.scale}/${s.qrMaxModuleDots}`);
-  assert.equal(new Set(keys).size, keys.length);
-  assert.equal(keys.length, plain.length * 5 + 1);
 });
 
-test('글자·막대 크기: 네 줄이 30mm 스티커에 들어가는 기본 크기, 줄여도 읽을 수 있는 한도 아래로는 안 내려간다', () => {
+test('맞춰 보는 순서(QR): 4dot 를 지키려고 글자를 먼저 줄이고, 2dot 는 맨 마지막에만', () => {
+  const qr = fitSteps(true);
+  const at = (lines, scale, m) => qr.findIndex(s => s.nameLines === lines && s.scale === scale && s.qrMaxModuleDots === m);
+  assert.deepEqual(qr.slice(0, 5).map(s => [s.nameLines, s.scale, s.qrMaxModuleDots]), [[2, 1, 7], [2, 1, 6], [2, 1, 5], [2, 1, 4], [2, 0.9, 7]]);
+  assert.ok(at(2, 0.7, 4) < at(2, 1, 3), '글자를 0.7배까지 줄여서라도 QR 4dot 를 먼저 지킨다');
+  assert.ok(at(2, 0.7, 3) < at(1, 1, 7), '두 줄을 다 해 본 뒤에 한 줄로');
+  assert.ok(at(1, 0.7, 3) < at(1, 0.6, 7), 'QR 3dot 가 글자를 더 줄이는 것보다 먼저');
+  assert.equal(qr.findIndex(s => s.qrMaxModuleDots === 2), qr.length - 1);
+  assert.deepEqual([qr.at(-1).nameLines, qr.at(-1).scale], [1, 0.5]);
+  assert.ok(qr.filter(s => s.nameLines === 2).every(s => s.scale >= 0.7 && s.qrMaxModuleDots >= 3));
+  const keys = qr.map(s => `${s.nameLines}/${s.scale}/${s.qrMaxModuleDots}`);
+  assert.equal(new Set(keys).size, keys.length, '같은 조합을 두 번 시도하지 않는다');
+});
+
+test('글자·막대 크기: 상품명 두 줄까지 30mm 스티커에 들어가는 기본 크기, 줄여도 읽을 수 있는 한도 아래로는 안 내려간다', () => {
   const base = labelMetrics();
   assert.deepEqual(
     [base.namePx, base.nameLine, base.textMaxPx, base.textMinPx, base.textLead, base.descPx, base.descLine, base.gap, base.barHeightDots],
     [26, 32, 30, 18, 8, 20, 26, 10, BAR_HEIGHT_DOTS],
   );
-  // 상품명 · 바코드 · 값 · 설명 한 줄씩 + 사이 간격(값은 바코드에 붙는다) + 위아래 여백 8 → 240 dots 안
-  const full = 8 + base.nameLine + base.gap + base.barHeightDots + base.gap / 2 + (base.textMaxPx + base.textLead) + base.gap + base.descLine + 8;
-  assert.ok(full <= 240, `네 줄 높이 ${full}`);
+  // 상품명 두 줄 · 바코드(가장 낮게) · 값 · 설명 + 사이 간격(값은 바코드에 붙는다) + 위아래 여백 8 → 240 dots 안
+  const rest = 8 + base.nameLine * 2 + base.gap + base.gap / 2 + (base.textMaxPx + base.textLead) + base.gap + base.descLine + 8;
+  assert.ok(rest + MIN_BAR_HEIGHT_DOTS <= 240, `막대를 뺀 높이 ${rest}`);
+  assert.ok(240 - rest >= 64, '상품명이 두 줄이어도 막대 높이 8mm 는 남는다');
+  assert.ok(MIN_BAR_HEIGHT_DOTS === 40 && MAX_BAR_HEIGHT_DOTS === 120, '막대 5~15mm');
   const tiny = labelMetrics(0.1);
   assert.ok(tiny.namePx >= 18 && tiny.descPx >= 15 && tiny.textMaxPx >= 16, '글자 약 2mm 이상');
   assert.ok(tiny.textMinPx <= tiny.textMaxPx);
