@@ -322,19 +322,22 @@ export function clampWidthDots(widthDots) {
 }
 
 /**
- * 그리기 함수 → 1비트 그림. 길이는 내용만큼 (연속 용지).
- * @param {number} width                    폭 (dots)
- * @param {(ctx) => number} paintFn         그리고 끝난 y(= 높이)를 돌려준다. 두 번 불린다
- * @returns {{ bitmap, lengthMm, widthMm }}
+ * 그리기 함수가 쓰는 높이를 잰다: 작은 캔버스에 한 번 그려 본다 (밖으로 나간 부분은 버려진다).
+ * @param {number} width
+ * @param {(ctx) => number} paintFn   그리고 끝난 y(= 높이)를 돌려준다
  */
-export function rasterize(width, paintFn) {
-  // 1) 높이 재기: 작은 캔버스에 한 번 그려 본다 (밖으로 나간 부분은 버려진다)
+export function measureHeight(width, paintFn) {
   const probe = document.createElement('canvas');
   probe.width = width;
   probe.height = 8;
-  const height = paintFn(probe.getContext('2d'));
+  return paintFn(probe.getContext('2d'));
+}
 
-  // 2) 실제 그리기
+/**
+ * 정해진 크기의 흰 바탕에 그려 1비트 그림으로 만든다.
+ * @returns {{ bitmap, lengthMm, widthMm }}
+ */
+export function rasterizeFixed(width, height, paintFn) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -345,6 +348,16 @@ export function rasterize(width, paintFn) {
 
   const bitmap = packRgba(ctx.getImageData(0, 0, width, height).data, width, height);
   return { bitmap, lengthMm: height / DOTS_PER_MM, widthMm: width / DOTS_PER_MM };
+}
+
+/**
+ * 그리기 함수 → 1비트 그림. 길이는 내용만큼 (연속 용지).
+ * @param {number} width                    폭 (dots)
+ * @param {(ctx) => number} paintFn         그리고 끝난 y(= 높이)를 돌려준다. 두 번 불린다
+ * @returns {{ bitmap, lengthMm, widthMm }}
+ */
+export function rasterize(width, paintFn) {
+  return rasterizeFixed(width, measureHeight(width, paintFn), paintFn);
 }
 
 /** 1비트 그림을 캔버스에 그린다 (미리보기 · 이미지 저장) */

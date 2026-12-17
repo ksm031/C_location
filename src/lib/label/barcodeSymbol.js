@@ -58,13 +58,16 @@ export function barcodeModules(value, type) {
  * @param {string} barcode     바코드 값
  * @param {string} type        'code128' | 'code93' | 'qr'
  * @param {number} widthDots   인쇄 폭 (dots)
+ * @param {object} [limits]    높이가 정해진 용지에 맞출 때만 준다
+ * @param {number} [limits.barHeightDots]     막대 높이
+ * @param {number} [limits.qrMaxModuleDots]   QR 한 칸의 최대 크기
  * @returns null (값이 비었음)
  *        | { error }                                         이 종류·폭으로는 인쇄할 수 없다
  *        | { kind: '1d', bits, moduleDots, widthDots, heightDots, warning? }
  *        | { kind: 'qr', rows, moduleDots, sizeDots, quietDots }
  *   widthDots/sizeDots 는 여백을 뺀 무늬 크기.
  */
-export function planSymbol(barcode, type, widthDots) {
+export function planSymbol(barcode, type, widthDots, { barHeightDots = BAR_HEIGHT_DOTS, qrMaxModuleDots = QR_MAX_MODULE_DOTS } = {}) {
   const value = String(barcode ?? '').trim();
   if (!value) return null;
 
@@ -72,8 +75,9 @@ export function planSymbol(barcode, type, widthDots) {
     const rows = qrMatrix(value);
     if (!rows) return { error: '이 값은 QR 로 만들 수 없습니다. 값이 너무 깁니다.' };
     const span = rows.length + QR_QUIET_MODULES * 2;
-    let moduleDots = Math.min(QR_MAX_MODULE_DOTS, Math.floor(Math.min(widthDots, QR_PREFERRED_DOTS) / span));
-    if (moduleDots < 3) moduleDots = Math.min(3, Math.floor(widthDots / span));
+    const cap = Math.max(QR_MIN_MODULE_DOTS, Math.min(QR_MAX_MODULE_DOTS, Math.round(qrMaxModuleDots)));
+    let moduleDots = Math.min(cap, Math.floor(Math.min(widthDots, QR_PREFERRED_DOTS) / span));
+    if (moduleDots < 3) moduleDots = Math.min(3, cap, Math.floor(widthDots / span));
     if (moduleDots < QR_MIN_MODULE_DOTS) return { error: '값이 너무 길어 이 인쇄 폭에 QR 이 들어가지 않습니다. 값을 줄여 주세요.' };
     return { kind: 'qr', rows, moduleDots, sizeDots: rows.length * moduleDots, quietDots: QR_QUIET_MODULES * moduleDots };
   }
@@ -84,7 +88,7 @@ export function planSymbol(barcode, type, widthDots) {
   const span = bits.length + QUIET_MODULES * 2;
   const moduleDots = Math.min(MAX_MODULE_DOTS, Math.floor(widthDots / span));
   if (moduleDots < 1) return { error: `값이 너무 길어 ${label} 로는 이 인쇄 폭에 들어가지 않습니다. QR 을 쓰거나 값을 줄여 주세요.` };
-  const plan = { kind: '1d', bits, moduleDots, widthDots: bits.length * moduleDots, heightDots: BAR_HEIGHT_DOTS };
+  const plan = { kind: '1d', bits, moduleDots, widthDots: bits.length * moduleDots, heightDots: Math.max(1, Math.round(barHeightDots)) };
   if (moduleDots < SAFE_MODULE_DOTS) {
     plan.warning = '값이 길어 막대가 가장 가늘게(0.125mm) 찍힙니다. 스캐너가 못 읽을 수 있으니 QR 을 권장합니다.';
   }

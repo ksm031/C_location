@@ -291,7 +291,6 @@ test('PeriPage 인쇄: 쓰기 오류는 그대로 올라온다', async () => {
 test('프린터 목록: PeriPage 는 BLE, 진하기 3단계, 이름으로 거른다', () => {
   const pp = printerById('peripage');
   assert.equal(pp.id, 'peripage');
-  assert.equal(pp.link, 'ble');
   assert.equal(pp.headDots, 384);
   assert.deepEqual({ min: pp.density.min, max: pp.density.max }, { min: 0, max: 2 });
   assert.equal(pp.density.labels.length, 3);

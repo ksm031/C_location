@@ -20,6 +20,7 @@ const inputClass = 'w-full border border-slate-200 rounded-lg px-3 py-2 text-sm 
  * 바코드 인쇄 탭 — 값을 직접 넣어 바코드 라벨을 뽑는다.
  *
  *   상품명 / 바코드 값(글자) / 바코드 / 설명   — 가운데 정렬, 비운 칸은 빼고 인쇄
+ *   용지는 연속 용지와 스티커(갭 라벨) 중에 고른다 — 스티커는 한 장 크기에 맞춰 줄여 넣는다
  *
  * 그리기는 lib/label/renderBarcodeLabel.js, 프린터 고르기와 인쇄는 PrintPanel.
  */
@@ -36,7 +37,7 @@ export default function BarcodePrintPage() {
   }, [type]);
 
   const render = useCallback(
-    (widthDots) => renderBarcodeLabel({ name, barcode, type, description }, { widthDots }),
+    (widthDots, pageDots) => renderBarcodeLabel({ name, barcode, type, description }, { widthDots, pageDots }),
     [name, barcode, type, description],
   );
 
@@ -139,6 +140,7 @@ export default function BarcodePrintPage() {
           fileName={`barcode_${barcode.trim() || name.trim() || 'label'}`}
           copies={copies}
           top={form}
+          labelPaper
           emptyText="바코드나 상품명을 입력하면 미리보기가 나옵니다"
         />
       </div>

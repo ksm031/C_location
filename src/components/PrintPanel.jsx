@@ -3,15 +3,18 @@ import { paintBitmap, MIN_WIDTH_DOTS } from '../lib/label/renderLabel';
 import { isIOS } from '../lib/printer/p50Ble';
 import { DOTS_PER_MM, placeOnHead } from '../lib/printer/bitmap';
 import { PRINTERS, printerById } from '../lib/printer/printers';
+import { labelPaperPlan, MIN_LABEL_HEIGHT_MM, MAX_LABEL_HEIGHT_MM, MAX_LABEL_GAP_MM } from '../lib/label/labelPaper';
 import { notify } from '../lib/toast';
 
 const SETTINGS_KEY = 'ps_print_settings';
 
 /**
- * 저장된 설정: { printer: 'p50', p50: { density, feedMm, widthMm, align }, peripage: { … }, bixolon: { … } }
+ * 저장된 설정: { printer: 'p50', p50: { density, feedMm, widthMm, align }, peripage: { … } }
  * 진하기·뒤 여백·인쇄 폭은 프린터와 용지마다 달라서 프린터별로 따로 둔다.
  *   feedMm  = 인쇄가 끝난 자리(헤드)에서 절취 칼날까지 용지를 더 내보내는 길이
  *   widthMm = 인쇄 폭. 헤드(48mm)보다 좁은 용지를 쓸 때 줄인다
+ *   paper   = 'continuous' | 'label' (스티커). 스티커일 때 labelHeightMm · labelGapMm · labelTopMm 을 쓴다
+ *             — 뜻은 lib/label/labelPaper.js. 스티커 용지를 고를 수 있는 화면(labelPaper)에서만 본다
  * 모두 실물로 맞춰야 하는 값이라 설정에서 바꿀 수 있게 둔다.
  */
 function loadSettings() {
@@ -30,22 +33,10 @@ function loadSettings() {
 const ALIGN_LABEL = { left: '왼쪽', center: '가운데', right: '오른쪽' };
 
 /** 브라우저 오류 → 사용자가 할 수 있는 일을 알려주는 문장 */
-function explainError(e, link) {
-  const serial = link === 'serial';
+function explainError(e) {
   if (e?.name === 'AbortError') return '인쇄를 취소했습니다';
-  if (e?.name === 'NotFoundError') {
-    return serial
-      ? '프린터를 선택하지 않았습니다. 목록이 비어 있었다면 순서대로 확인해 주세요.\n'
-        + '① 휴대폰 블루투스 설정의 "등록된 기기"에 프린터가 있는지 (없으면 등록, 비밀번호는 보통 0000)\n'
-        + '② 휴대폰 설정 → 앱 → Chrome → 권한 → "근처 기기"가 허용인지\n'
-        + '③ 둘 다 맞으면 Chrome 을 완전히 종료(최근 앱에서 밀어서 닫기)한 뒤 다시 열기'
-      : '프린터를 선택하지 않았습니다. 목록이 비어 있었다면 프린터 전원을 켜고, 그래도 안 보이면 아래 "모든 기기 보기"로 찾아 주세요.';
-  }
-  if (e?.name === 'SecurityError') {
-    return serial
-      ? '프린터 연결 권한이 막혀 있습니다. 브라우저의 사이트 설정에서 시리얼 포트를 허용해 주세요.'
-      : '블루투스 권한이 막혀 있습니다. 브라우저의 사이트 설정에서 블루투스를 허용해 주세요.';
-  }
+  if (e?.name === 'NotFoundError') return '프린터를 선택하지 않았습니다. 목록이 비어 있었다면 프린터 전원을 켜고, 그래도 안 보이면 아래 "모든 기기 보기"로 찾아 주세요.';
+  if (e?.name === 'SecurityError') return '블루투스 권한이 막혀 있습니다. 브라우저의 사이트 설정에서 블루투스를 허용해 주세요.';
   if (e?.name === 'NetworkError') return '프린터와 연결하지 못했거나 연결이 끊겼습니다. 전원이 켜져 있는지, 다른 휴대폰이 연결 중이 아닌지 확인한 뒤 다시 시도해 주세요.';
   return e?.message ?? '알 수 없는 오류';
 }
@@ -56,9 +47,11 @@ function explainError(e, link) {
  *
  * 높이가 정해진 세로 flex 상자 안에 넣는다 (본문은 스크롤, 아래 버튼 줄은 고정).
  *
- * @param {(widthDots: number) => object|null} render
+ * @param {(widthDots: number, pageDots?: number) => object|null} render
  *        인쇄 폭을 받아 { bitmap, lengthMm, warning? } 를 돌려준다. 찍을 내용이 없으면 null,
  *        만들 수 없으면 { error }. 값이 바뀔 때만 새 함수가 오도록 useCallback 으로 감싸서 넘긴다.
+ *        스티커 용지일 때는 pageDots(그림 높이)도 온다 → 그 높이에 딱 맞춘 그림을 돌려줘야 한다.
+ * @param {boolean}   labelPaper  스티커(갭 라벨) 용지를 고를 수 있게 한다. render 가 pageDots 를 지킬 때만 켠다
  * @param {string}    fileName    "이미지 저장" 파일 이름 (확장자 제외)
  * @param {ReactNode} top         미리보기 위에 놓을 것 (입력 칸 등)
  * @param {ReactNode} options     매수 옆에 놓을 선택 항목
@@ -68,7 +61,7 @@ function explainError(e, link) {
  * @param {function}  onClose     주면 "닫기" 버튼을 그린다
  */
 export default function PrintPanel({
-  render, fileName = 'label', top = null, options = null, copies: copiesProp,
+  render, fileName = 'label', top = null, options = null, copies: copiesProp, labelPaper = false,
   emptyText = '인쇄할 내용이 없습니다', onPrinted, onClose,
 }) {
   const [settings, setSettings] = useState(loadSettings);
@@ -118,11 +111,18 @@ export default function PrintPanel({
   // 인쇄 폭 (mm → dots). 입력 중에는 빈 값·범위 밖 값이 올 수 있어 여기서 맞춘다.
   const widthDots = Math.max(MIN_WIDTH_DOTS, Math.min(type.headDots, Math.round((Number(cfg.widthMm) || 0) * DOTS_PER_MM) || type.headDots));
 
+  // 스티커 용지로 찍는 중이면 그 치수 (연속 용지면 null)
+  const sticker = useMemo(
+    () => (labelPaper ? labelPaperPlan(cfg, type.labelFeed) : null),
+    [labelPaper, cfg, type.labelFeed],
+  );
+  const pageDots = sticker?.pageDots ?? null;
+
   // 미리보기 = 실제로 보낼 비트맵
   useEffect(() => {
     let rendered = null;
     try {
-      rendered = render(widthDots);
+      rendered = render(widthDots, pageDots ?? undefined);
     } catch (e) {
       console.error('라벨 그리기 오류', e);
       rendered = { error: '라벨을 그리지 못했습니다' };
@@ -131,12 +131,13 @@ export default function PrintPanel({
     setLabel(ok ? rendered : null);
     setLabelIssue(ok ? null : (rendered?.error ?? null));
     if (ok && canvasRef.current) paintBitmap(canvasRef.current, rendered.bitmap);
-  }, [render, widthDots]);
+  }, [render, widthDots, pageDots]);
 
   // 창을 닫으면 진행 중인 인쇄를 멈춘다
   useEffect(() => () => abortRef.current?.abort(), []);
 
-  const feedDots  = Math.round(Math.max(0, Number(cfg.feedMm) || 0) * DOTS_PER_MM);
+  // 스티커 용지는 한 장에 "라벨 높이 + 틈"만큼 움직이도록 이송 길이가 정해진다
+  const feedDots  = sticker ? sticker.feedDots : Math.round(Math.max(0, Number(cfg.feedMm) || 0) * DOTS_PER_MM);
   const totalMm   = label ? Math.round(label.lengthMm + feedDots / DOTS_PER_MM) : 0;
   const estSec    = label && type.rowsPerSecond ? Math.ceil((label.bitmap.heightDots + feedDots) / type.rowsPerSecond) : null;
   const narrow    = widthDots < type.headDots;   // 헤드보다 좁게 찍는 중 → 어느 쪽에 붙일지 고를 수 있다
@@ -159,7 +160,7 @@ export default function PrintPanel({
       setPhase('connecting');
       // 프린터는 항상 헤드 폭 한 줄을 받는다 → 좁게 그린 라벨은 여백을 붙여 자리를 잡는다
       const { acknowledged } = await printer.print(placeOnHead(label.bitmap, type.headDots, cfg.align), {
-        paper: 'continuous',
+        paper: sticker?.paper ?? 'continuous',
         density: cfg.density,
         copies,
         feedAfterDots: feedDots,
@@ -177,7 +178,7 @@ export default function PrintPanel({
       setWarning('프린터가 완료 신호를 보내지 않았습니다. 라벨이 끝까지 나왔는지 확인해 주세요. 흐리거나 중간에 끊겼다면 배터리를 먼저 확인하세요.');
     } catch (e) {
       console.error('인쇄 오류', e);
-      setError(explainError(e, type.link));
+      setError(explainError(e));
     } finally {
       abortRef.current = null;
       setPhase('idle');
@@ -222,11 +223,13 @@ export default function PrintPanel({
           {/* 미리보기 — 길면 아래로 민다. 1mm = 5px (실제보다 조금 크게) */}
           <div className="space-y-1.5">
             <div className="max-h-[46vh] overflow-y-auto rounded-lg border border-slate-200 bg-slate-100 p-3">
-              <canvas
-                ref={canvasRef}
-                className={`mx-auto bg-white shadow-sm ${label ? 'block' : 'hidden'}`}
-                style={{ width: (widthDots / DOTS_PER_MM) * 5, height: 'auto' }}
-              />
+              {/* 스티커 용지: 위쪽의 찍을 수 없는 자리까지 넣어 한 장 모양으로 보여준다 */}
+              <div
+                className={`mx-auto max-w-full bg-white shadow-sm ${sticker ? 'rounded-lg overflow-hidden' : ''} ${label ? 'block' : 'hidden'}`}
+                style={{ width: (widthDots / DOTS_PER_MM) * 5, paddingTop: sticker ? sticker.topMm * 5 : 0 }}
+              >
+                <canvas ref={canvasRef} className="block w-full h-auto" />
+              </div>
               {!label && (
                 <p className={`py-6 text-center text-xs ${labelIssue ? 'text-red-600' : 'text-slate-400'}`}>
                   {labelIssue ?? emptyText}
@@ -235,7 +238,7 @@ export default function PrintPanel({
             </div>
             {label && (
               <p className="text-xs text-slate-400">
-                {`폭 ${Math.round(widthDots / DOTS_PER_MM)}mm × 길이 ${totalMm}mm (뒤 여백 포함)${estSec != null ? ` · 약 ${estSec}초` : ''}${copies > 1 ? ` × ${copies}장` : ''}`}
+                {`폭 ${Math.round(widthDots / DOTS_PER_MM)}mm × ${sticker ? `스티커 ${sticker.heightMm}mm (틈 ${sticker.gapMm}mm)` : `길이 ${totalMm}mm (뒤 여백 포함)`}${estSec != null ? ` · 약 ${estSec}초` : ''}${copies > 1 ? ` × ${copies}장` : ''}`}
               </p>
             )}
             {label?.warning && (
@@ -276,6 +279,95 @@ export default function PrintPanel({
               {PRINTERS.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
             </select>
           </label>
+
+          {/* 용지 종류 — 스티커는 한 장 크기에 맞춰 찍는다 (프린터 종류마다 따로 저장) */}
+          {labelPaper && (
+            <div className="space-y-2 text-sm text-slate-700">
+              <div className="flex items-center gap-2">
+                <span className="flex-shrink-0">용지</span>
+                <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden" role="group" aria-label="용지 종류">
+                  {[['continuous', '연속 용지'], ['label', '스티커(라벨)']].map(([id, text]) => {
+                    const on = (cfg.paper === 'label' ? 'label' : 'continuous') === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => update({ paper: id })}
+                        disabled={busy}
+                        aria-pressed={on}
+                        className={`px-3 py-1.5 text-sm transition-colors border-l border-slate-200 first:border-l-0 disabled:opacity-40 ${
+                          on ? 'bg-emerald-600 text-white font-medium' : 'bg-white text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        {text}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              {sticker && (
+                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 space-y-2">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+                    <label className="flex items-center gap-2">
+                      <span>높이(mm)</span>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        min={MIN_LABEL_HEIGHT_MM}
+                        max={MAX_LABEL_HEIGHT_MM}
+                        value={cfg.labelHeightMm}
+                        onChange={e => update({ labelHeightMm: e.target.value })}
+                        onBlur={() => update({ labelHeightMm: sticker.heightMm })}
+                        aria-label="스티커 높이(mm)"
+                        className="w-16 border border-slate-200 rounded-lg px-2 py-1 text-center text-sm bg-white"
+                      />
+                    </label>
+                    <label className="flex items-center gap-2">
+                      <span>틈(mm)</span>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        min="0"
+                        max={MAX_LABEL_GAP_MM}
+                        step="0.5"
+                        value={cfg.labelGapMm}
+                        onChange={e => update({ labelGapMm: e.target.value })}
+                        onBlur={() => update({ labelGapMm: sticker.gapMm })}
+                        aria-label="스티커 사이 틈(mm)"
+                        className="w-16 border border-slate-200 rounded-lg px-2 py-1 text-center text-sm bg-white"
+                      />
+                    </label>
+                    {type.labelFeed !== 'sensor' && (
+                      <label className="flex items-center gap-2">
+                        <span>위 여백(mm)</span>
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          min="0"
+                          max={MAX_LABEL_HEIGHT_MM}
+                          value={cfg.labelTopMm}
+                          onChange={e => update({ labelTopMm: e.target.value })}
+                          onBlur={() => update({ labelTopMm: sticker.topMm })}
+                          aria-label="스티커 위 여백(mm)"
+                          className="w-16 border border-slate-200 rounded-lg px-2 py-1 text-center text-sm bg-white"
+                        />
+                      </label>
+                    )}
+                  </div>
+                  {type.labelFeed === 'sensor' ? (
+                    <p className="text-xs text-slate-500">
+                      프린터가 스티커 사이 틈을 감지해 자리를 맞춥니다. 롤을 새로 끼운 뒤 첫 장은 어긋날 수 있습니다.
+                    </p>
+                  ) : (
+                    <p className="text-xs text-slate-500">
+                      이 프린터는 틈을 감지하지 않고 정해진 길이(높이+틈)만큼만 내보냅니다. 인쇄 전에 스티커 끝을 절취선에 맞춰 주세요.
+                      찍을수록 위치가 밀리면 틈을, 아래쪽이 잘리면 위 여백을 늘리세요. 위 여백은 스티커 위쪽에 찍지 못하는 자리입니다.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* 프린터 설정 — 한 번 맞추면 잘 안 건드린다 (프린터 종류마다 따로 저장) */}
           <details className="text-sm text-slate-600">
@@ -322,7 +414,7 @@ export default function PrintPanel({
                   />
                 </label>
               )}
-              <label className="flex items-center gap-3">
+              {!sticker && <label className="flex items-center gap-3">
                 <span className="w-20 flex-shrink-0 text-xs">뒤 여백(mm)</span>
                 <input
                   type="number"
@@ -334,7 +426,7 @@ export default function PrintPanel({
                   className="w-20 border border-slate-200 rounded-lg px-2 py-1 text-center"
                 />
                 <span className="text-xs text-slate-400">내용이 잘려 나오면 늘리고, 빈 종이가 많이 나오면 줄이세요</span>
-              </label>
+              </label>}
               {deviceName && (
                 <div className="flex items-center gap-3 text-xs">
                   <span className="w-20 flex-shrink-0">프린터</span>
@@ -351,27 +443,11 @@ export default function PrintPanel({
             </div>
           </details>
 
-          {/* Bixolon: 처음 한 번은 휴대폰 설정에서 등록해야 목록에 뜬다 */}
-          {support === 'ok' && type.link === 'serial' && !deviceName && (
-            <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
-              처음 쓸 때는 휴대폰의 블루투스 설정에서 프린터를 먼저 등록(페어링)해 주세요. 그 뒤 "연결 후 인쇄"를 누르면 목록에 나옵니다. Chrome 이 "근처 기기" 권한을 물으면 허용해 주세요.
-            </p>
-          )}
-
           {/* 이 브라우저에서 블루투스 인쇄가 안 될 때 */}
           {support !== 'ok' && (
             <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2.5 space-y-1">
               {support === 'insecure' ? (
                 <p>블루투스 인쇄는 https 주소에서만 됩니다.</p>
-              ) : type.link === 'serial' ? (
-                isIOS() ? (
-                  <>
-                    <p className="font-medium">아이폰에서는 {type.label} 로 인쇄할 수 없습니다.</p>
-                    <p>이 프린터의 블루투스(클래식)는 아이폰 브라우저에서 쓸 수 없습니다. 안드로이드 휴대폰의 크롬에서 열거나, 아래 "이미지 저장"으로 내보내 주세요.</p>
-                  </>
-                ) : (
-                  <p>이 브라우저는 {type.label} 인쇄를 지원하지 않습니다. 안드로이드 크롬(138 이상)이나 PC 크롬에서 열어 주세요. 크롬이 오래됐다면 업데이트가 필요합니다.</p>
-                )
               ) : isIOS() ? (
                 <>
                   <p className="font-medium">아이폰의 사파리·크롬에서는 블루투스 인쇄가 안 됩니다.</p>
@@ -401,7 +477,7 @@ export default function PrintPanel({
               <p className="whitespace-pre-line">{error}</p>
               {support === 'ok' && !busy && (
                 <button onClick={() => handlePrint({ acceptAll: true, rechoose: true })} className="underline font-medium">
-                  {type.link === 'serial' ? 'USB 포함 모든 포트 보기' : '모든 기기 보기'}
+                  모든 기기 보기
                 </button>
               )}
             </div>
