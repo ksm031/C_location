@@ -53,6 +53,7 @@ const ALIGN_LABEL = { left: '왼쪽', center: '가운데', right: '오른쪽' };
  * @param {ReactNode} top         미리보기 위에 놓을 것 (입력 칸 등)
  * @param {boolean}   split       top 이 긴 목록일 때. 목록에 따로 스크롤을 두지 않고도 미리보기가 계속 보이게
  *                                넓은 화면에서는 두 칸으로 나누고, 좁은 화면에서는 미리보기를 아래쪽에 붙여 둔다
+ * @param {string}    context     같은 창이 여러 화면(탭)에 쓰일 때 지금 화면의 이름. 바뀌면 멈춰 둔 대기열을 버린다
  * @param {ReactNode} options     매수 옆에 놓을 선택 항목
  * @param {number}    copies      매수를 밖에서 정할 때. 주면 여기서는 매수 버튼을 그리지 않는다
  * @param {string}    emptyText   찍을 내용이 없을 때 미리보기 자리에 보일 말
@@ -61,7 +62,7 @@ const ALIGN_LABEL = { left: '왼쪽', center: '가운데', right: '오른쪽' };
  */
 export default function PrintPanel({
   render, jobs, fileName = 'label', top = null, options = null, copies: copiesProp, labelPaper = false,
-  emptyText = '인쇄할 내용이 없습니다', onPrinted, onClose, split = false,
+  emptyText = '인쇄할 내용이 없습니다', onPrinted, onClose, split = false, context = null,
 }) {
   const [settings, setSettings] = useState(loadSettings);
   const [ownCopies, setCopies] = useState(1);
@@ -154,7 +155,7 @@ export default function PrintPanel({
   useEffect(() => {
     spoolWorkRef.current = null;
     setSpool(prev => (prev?.stopped ? null : prev));
-  }, [type.id, widthDots, pageDots, pageTopDots, labelFeed, singleRender]);
+  }, [type.id, widthDots, pageDots, pageTopDots, labelFeed, singleRender, context]);
   const dropSpool = () => { spoolWorkRef.current = null; setSpool(null); setError(null); setWarning(null); };
 
   // 창을 닫으면 진행 중인 인쇄를 멈춘다

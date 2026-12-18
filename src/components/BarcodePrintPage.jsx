@@ -1,20 +1,25 @@
 import { useState, useCallback, useEffect, useMemo } from 'react';
 import PrintPanel from './PrintPanel';
 import { renderBarcodeLabel } from '../lib/label/renderBarcodeLabel';
-import { BARCODE_TYPES, DEFAULT_BARCODE_TYPE } from '../lib/label/barcodeSymbol';
+import { BARCODE_TYPES, DEFAULT_BARCODE_TYPE, barcodeModules } from '../lib/label/barcodeSymbol';
 import { labelListFromText, labelListTotals, normalizeLabelQty, MAX_LABEL_QTY } from '../lib/label/labelList';
+import { parseBulkLines, addBulkItems, MAX_BULK_ITEMS } from '../lib/label/bulkList';
 
 const TYPE_KEY = 'ps_barcode_type';
 const MODE_KEY = 'ps_barcode_mode';
 const MAX_COPIES = 50;
 
-/** 탭 안의 탭: 값을 하나씩 직접 넣기 / 인트라넷 페이지를 붙여넣어 목록으로 뽑기 */
+/** 탭 안의 탭: 값을 하나씩 직접 넣기 / 바코드 여러 개를 줄마다 넣기 / 인트라넷 페이지를 붙여넣어 목록으로 뽑기 */
 const MODES = [
   { id: 'single', label: '직접 입력' },
+  { id: 'bulk',   label: '여러 개 입력' },
   { id: 'list',   label: '목록 붙여넣기' },
 ];
 const loadMode = () => {
-  try { if (localStorage.getItem(MODE_KEY) === 'list') return 'list'; } catch { /* 기본값으로 */ }
+  try {
+    const saved = localStorage.getItem(MODE_KEY);
+    if (MODES.some(m => m.id === saved)) return saved;
+  } catch { /* 기본값으로 */ }
   return 'single';
 };
 
@@ -28,10 +33,34 @@ const loadType = () => {
 
 const inputClass = 'w-full border border-slate-200 rounded-lg px-3 py-2 text-sm outline-none focus:border-emerald-500';
 
+/** 목록 한 줄의 장수: − [숫자] + (0 = 건너뜀). 줄을 누르면 미리보기가 바뀌므로 여기서 누른 것은 줄로 넘기지 않는다 */
+function QtyStepper({ code, value, onChange, onStep, onFocus }) {
+  const qty = normalizeLabelQty(value);
+  return (
+    <div className="flex items-center gap-1 flex-shrink-0" onClick={e => e.stopPropagation()}>
+      <button type="button" onClick={() => onStep(-1)} aria-label={`${code} 장수 줄이기`} className="w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50">−</button>
+      <input
+        type="number"
+        inputMode="numeric"
+        min="0"
+        max={MAX_LABEL_QTY}
+        value={value}
+        onChange={e => onChange(e.target.value === '' ? '' : normalizeLabelQty(e.target.value))}
+        onBlur={() => onChange(qty)}
+        onFocus={onFocus}
+        aria-label={`${code} 장수`}
+        className="w-12 h-8 border border-slate-200 rounded-lg text-center text-sm outline-none focus:border-emerald-500 bg-white"
+      />
+      <button type="button" onClick={() => onStep(1)} aria-label={`${code} 장수 늘리기`} className="w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50">+</button>
+    </div>
+  );
+}
+
 /**
  * 바코드 인쇄 탭 — 바코드 스티커를 뽑는다 (50×30mm 스티커 용지 전용).
  *
  *   직접 입력      값을 하나씩 넣는다
+ *   여러 개 입력   바코드를 한 줄에 하나씩 넣어 목록을 만든다. 줄마다 상품명 · 설명 · 장수를 고칠 수 있다
  *   목록 붙여넣기  인트라넷 페이지(진열작업 오류보고 상세 · 입고 토트 상세)를 붙여넣으면
  *                  상품 목록을 만들어 한 번에 뽑는다. 상품마다 장수를 바꿀 수 있다 (0 = 건너뜀)
  *
@@ -56,9 +85,36 @@ export default function BarcodePrintPage() {
   const [showName, setShowName] = useState(true);
   const [pasteError, setPasteError] = useState(null);
 
+  // ── 여러 개 입력 ──
+  const [bulkText, setBulkText] = useState('');          // 아직 목록에 넣지 않은 글
+  const [bulkItems, setBulkItems] = useState([]);        // { barcode, name, description, qty }
+  const [bulkSelected, setBulkSelected] = useState(null);
+  const [bulkNote, setBulkNote] = useState(null);        // 방금 넣은 결과 (몇 개 추가 · 겹침 · 못 넣음)
+
   useEffect(() => {
     try { localStorage.setItem(MODE_KEY, mode); } catch { /* 저장 못 해도 쓸 수 있다 */ }
   }, [mode]);
+
+  const bulkPending = useMemo(() => parseBulkLines(bulkText).length, [bulkText]);
+  const addBulk = () => {
+    if (bulkPending === 0) return;
+    const { items: next, added, repeated, dropped } = addBulkItems(bulkItems, bulkText);
+    setBulkItems(next);
+    setBulkText('');
+    setBulkSelected(sel => sel ?? next[0]?.barcode ?? null);
+    const parts = [`${added}가지를 넣었습니다.`];
+    if (repeated > 0) parts.push(`이미 있는 바코드 ${repeated}번은 줄을 늘리지 않고 장수를 올렸습니다.`);
+    if (dropped > 0) parts.push(`목록은 ${MAX_BULK_ITEMS}가지까지라 ${dropped}줄은 넣지 못했습니다.`);
+    setBulkNote(repeated > 0 || dropped > 0 ? parts.join(' ') : null);
+  };
+  const patchBulk = (code, patch) => setBulkItems(prev => prev.map(i => (i.barcode === code ? { ...i, ...patch } : i)));
+  const stepBulkQty = (code, delta) => setBulkItems(prev => prev.map(i => (
+    i.barcode === code ? { ...i, qty: normalizeLabelQty((Number(i.qty) || 0) + delta) } : i
+  )));
+  const removeBulk = (code) => setBulkItems(prev => prev.filter(i => i.barcode !== code));
+  const clearBulk = () => { setBulkItems([]); setBulkSelected(null); setBulkNote(null); };
+  const bulkTotals = labelListTotals(bulkItems);
+  const bulkCurrent = bulkItems.find(i => i.barcode === bulkSelected) ?? bulkItems[0] ?? null;
 
   const pickSource = useCallback((source) => {
     setSourceId(source?.id ?? null);
@@ -137,6 +193,27 @@ export default function BarcodePrintPage() {
     ),
   })), [items, showName, type]);
 
+  // 여러 개 입력: 미리보기는 고른 줄 하나, 인쇄는 목록 전체
+  const bulkCode = bulkCurrent?.barcode ?? '';
+  const bulkName = bulkCurrent?.name ?? '';
+  const bulkDescription = bulkCurrent?.description ?? '';
+  const renderBulkCurrent = useCallback(
+    (widthDots, pageDots, pageTopDots) => renderBarcodeLabel(
+      { name: bulkName, barcode: bulkCode, type, description: bulkDescription },
+      { widthDots, pageDots, pageTopDots },
+    ),
+    [bulkCode, bulkName, bulkDescription, type],
+  );
+  const bulkJobs = useMemo(() => bulkItems.map(i => ({
+    key: i.barcode,
+    title: i.name || i.barcode,
+    copies: normalizeLabelQty(i.qty),
+    render: (widthDots, pageDots, pageTopDots) => renderBarcodeLabel(
+      { name: i.name, barcode: i.barcode, type, description: i.description },
+      { widthDots, pageDots, pageTopDots },
+    ),
+  })), [bulkItems, type]);
+
   const stepCopies = (delta) => setCopies(c => Math.max(1, Math.min(MAX_COPIES, (Number(c) || 1) + delta)));
   const filled = Boolean(barcode || name || description);
   const clearAll = () => { setBarcode(''); setName(''); setDescription(''); setCopies(1); };
@@ -163,7 +240,7 @@ export default function BarcodePrintPage() {
   );
 
   const modeTabs = (
-    <div className="flex border-b border-slate-200 -mt-1" role="tablist" aria-label="바코드 인쇄 방법">
+    <div className="flex border-b border-slate-200 -mt-1 overflow-x-auto" role="tablist" aria-label="바코드 인쇄 방법">
       {MODES.map(m => (
         <button
           key={m.id}
@@ -171,7 +248,7 @@ export default function BarcodePrintPage() {
           role="tab"
           aria-selected={mode === m.id}
           onClick={() => setMode(m.id)}
-          className={`px-4 py-2 text-sm -mb-px border-b-2 transition-colors ${
+          className={`px-3 sm:px-4 py-2 text-sm whitespace-nowrap -mb-px border-b-2 transition-colors ${
             mode === m.id ? 'border-emerald-600 text-emerald-700 font-medium' : 'border-transparent text-slate-500 hover:text-slate-700'
           }`}
         >
@@ -260,27 +337,134 @@ export default function BarcodePrintPage() {
                       <div className="text-sm text-slate-800 truncate">{item.name || '(상품명 없음)'}</div>
                       <div className="text-xs text-slate-500 font-mono truncate">{item.barcode}</div>
                     </div>
-                    <div className="flex items-center gap-1 flex-shrink-0" onClick={e => e.stopPropagation()}>
-                      <button type="button" onClick={() => stepQty(item.barcode, -1)} aria-label={`${item.barcode} 장수 줄이기`} className="w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50">−</button>
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        min="0"
-                        max={MAX_LABEL_QTY}
-                        value={item.qty}
-                        onChange={e => setQty(item.barcode, e.target.value === '' ? '' : normalizeLabelQty(e.target.value))}
-                        onBlur={() => setQty(item.barcode, qty)}
-                        onFocus={() => setSelected(item.barcode)}
-                        aria-label={`${item.barcode} 장수`}
-                        className="w-12 h-8 border border-slate-200 rounded-lg text-center text-sm outline-none focus:border-emerald-500 bg-white"
-                      />
-                      <button type="button" onClick={() => stepQty(item.barcode, 1)} aria-label={`${item.barcode} 장수 늘리기`} className="w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50">+</button>
-                    </div>
+                    <QtyStepper
+                      code={item.barcode}
+                      value={item.qty}
+                      onChange={v => setQty(item.barcode, v)}
+                      onStep={d => stepQty(item.barcode, d)}
+                      onFocus={() => setSelected(item.barcode)}
+                    />
                   </li>
                 );
               })}
             </ul>
             <p className="mt-1.5 text-xs text-slate-400">줄을 누르면 그 상품의 미리보기가 나옵니다. 장수를 0 으로 두면 건너뜁니다.</p>
+          </div>
+        </>
+      )}
+    </div>
+  );
+
+  const rowInputClass = 'w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-sm outline-none focus:border-emerald-500 bg-white';
+  const bulkForm = (
+    <div className="space-y-3">
+      <div>
+        <textarea
+          value={bulkText}
+          onChange={e => setBulkText(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); addBulk(); } }}
+          rows={bulkItems.length > 0 ? 3 : 8}
+          aria-label="바코드 여러 개 입력"
+          placeholder={bulkItems.length > 0
+            ? '더 넣을 바코드를 한 줄에 하나씩 입력하세요'
+            : '바코드를 한 줄에 하나씩 입력하거나 스캔하세요\n\n엑셀에서 복사해 붙여넣어도 됩니다\n(칸 순서: 바코드 · 상품명 · 설명)'}
+          autoCapitalize="off"
+          autoCorrect="off"
+          autoComplete="off"
+          spellCheck={false}
+          className={`${inputClass} font-mono resize-y placeholder:font-sans placeholder:text-slate-400`}
+        />
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1">
+          <button
+            type="button"
+            onClick={addBulk}
+            disabled={bulkPending === 0}
+            className="px-3 py-1.5 text-sm rounded-lg bg-emerald-600 text-white font-medium hover:bg-emerald-700 disabled:opacity-40"
+          >
+            {bulkPending > 0 ? `목록에 넣기 (${bulkPending}줄)` : '목록에 넣기'}
+          </button>
+          <span className="text-xs text-slate-400">Ctrl+Enter 로도 넣을 수 있습니다</span>
+        </div>
+      </div>
+      {bulkNote && (
+        <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{bulkNote}</p>
+      )}
+
+      {bulkItems.length > 0 && (
+        <>
+          {typePicker}
+          <div>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 mb-1.5">
+              <span className="text-xs font-medium text-slate-600">
+                {bulkItems.length}가지 중 {bulkTotals.kinds}가지 · 전체 {bulkTotals.sheets}장
+              </span>
+              <span className="flex gap-3 text-xs">
+                <button type="button" onClick={() => setBulkItems(prev => prev.map(i => ({ ...i, qty: 1 })))} className="text-slate-400 hover:text-slate-600 underline">모두 1장</button>
+                <button type="button" onClick={clearBulk} className="text-slate-400 hover:text-slate-600 underline">목록 지우기</button>
+              </span>
+            </div>
+            <ul className="rounded-lg border border-slate-200 divide-y divide-slate-100" aria-label="인쇄할 바코드 목록">
+              {bulkItems.map(item => {
+                const qty = normalizeLabelQty(item.qty);
+                const isCurrent = item.barcode === bulkCurrent?.barcode;
+                const select = () => setBulkSelected(item.barcode);
+                // 막대 바코드는 담을 수 없는 글자가 있다 (한글 등) → 인쇄를 누르기 전에 줄에서 알려준다
+                const unreadable = type !== 'qr' && !barcodeModules(item.barcode, type);
+                return (
+                  <li
+                    key={item.barcode}
+                    onClick={select}
+                    className={`px-3 py-2 space-y-1.5 cursor-pointer ${isCurrent ? 'bg-emerald-50' : 'hover:bg-slate-50'} ${qty === 0 ? 'opacity-45' : ''}`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="flex-1 min-w-0 text-sm text-slate-800 font-mono truncate">{item.barcode}</span>
+                      <QtyStepper
+                        code={item.barcode}
+                        value={item.qty}
+                        onChange={v => patchBulk(item.barcode, { qty: v })}
+                        onStep={d => stepBulkQty(item.barcode, d)}
+                        onFocus={select}
+                      />
+                      <button
+                        type="button"
+                        onClick={e => { e.stopPropagation(); removeBulk(item.barcode); }}
+                        aria-label={`${item.barcode} 목록에서 빼기`}
+                        title="목록에서 빼기"
+                        className="w-8 h-8 flex-shrink-0 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      <input
+                        type="text"
+                        value={item.name}
+                        onChange={e => patchBulk(item.barcode, { name: e.target.value })}
+                        onFocus={select}
+                        placeholder="상품명 (선택)"
+                        aria-label={`${item.barcode} 상품명`}
+                        autoComplete="off"
+                        className={rowInputClass}
+                      />
+                      <input
+                        type="text"
+                        value={item.description}
+                        onChange={e => patchBulk(item.barcode, { description: e.target.value })}
+                        onFocus={select}
+                        placeholder="설명 (선택)"
+                        aria-label={`${item.barcode} 설명`}
+                        autoComplete="off"
+                        className={rowInputClass}
+                      />
+                    </div>
+                    {unreadable && (
+                      <p className="text-xs text-red-600">이 바코드 종류로는 담을 수 없는 글자가 있습니다. QR 로 바꾸거나 값을 확인해 주세요.</p>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="mt-1.5 text-xs text-slate-400">줄을 누르면 그 바코드의 미리보기가 나옵니다. 장수를 0 으로 두면 건너뜁니다.</p>
           </div>
         </>
       )}
@@ -358,9 +542,12 @@ export default function BarcodePrintPage() {
     </div>
   );
 
+  // 목록이 있는 화면은 넓게 (왼쪽 목록 · 오른쪽 미리보기)
+  const wide = (mode === 'list' && Boolean(list)) || (mode === 'bulk' && bulkItems.length > 0);
+
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-white md:bg-slate-100 md:py-4">
-      <div className={`flex-1 min-h-0 w-full ${mode === 'list' && list ? 'max-w-2xl lg:max-w-5xl' : 'max-w-2xl'} mx-auto flex flex-col bg-white md:rounded-2xl md:shadow-sm md:border md:border-slate-200`}>
+      <div className={`flex-1 min-h-0 w-full ${wide ? 'max-w-2xl lg:max-w-5xl' : 'max-w-2xl'} mx-auto flex flex-col bg-white md:rounded-2xl md:shadow-sm md:border md:border-slate-200`}>
         {mode === 'list' ? (
           <PrintPanel
             render={renderCurrent}
@@ -368,8 +555,20 @@ export default function BarcodePrintPage() {
             fileName={`barcode_${currentCode || 'label'}`}
             top={<div className="space-y-3">{modeTabs}{listForm}</div>}
             labelPaper
+            context={mode}
             split={!!list}
             emptyText="페이지를 붙여넣으면 상품 목록과 미리보기가 나옵니다"
+          />
+        ) : mode === 'bulk' ? (
+          <PrintPanel
+            render={renderBulkCurrent}
+            jobs={bulkJobs}
+            fileName={`barcode_${bulkCode || 'label'}`}
+            top={<div className="space-y-3">{modeTabs}{bulkForm}</div>}
+            labelPaper
+            context={mode}
+            split={bulkItems.length > 0}
+            emptyText="바코드를 넣으면 목록과 미리보기가 나옵니다"
           />
         ) : (
           <PrintPanel
@@ -378,6 +577,7 @@ export default function BarcodePrintPage() {
             copies={copies}
             top={<div className="space-y-3">{modeTabs}{form}</div>}
             labelPaper
+            context={mode}
             emptyText="바코드나 상품명을 입력하면 미리보기가 나옵니다"
           />
         )}
