@@ -60,7 +60,7 @@ function QtyStepper({ code, value, onChange, onStep, onFocus }) {
  * 바코드 인쇄 탭 — 바코드 스티커를 뽑는다 (50×30mm 스티커 용지 전용).
  *
  *   직접 입력      값을 하나씩 넣는다
- *   여러 개 입력   바코드를 한 줄에 하나씩 넣어 목록을 만든다. 줄마다 상품명 · 설명 · 장수를 고칠 수 있다
+ *   여러 개 입력   바코드를 한 줄에 하나씩 넣어 목록을 만든다 (뒤에 숫자를 적으면 장수). 줄마다 상품명 · 설명 · 장수를 고칠 수 있다
  *   목록 붙여넣기  인트라넷 페이지(진열작업 오류보고 상세 · 입고 토트 상세)를 붙여넣으면
  *                  상품 목록을 만들어 한 번에 뽑는다. 상품마다 장수를 바꿀 수 있다 (0 = 건너뜀)
  *
@@ -98,14 +98,15 @@ export default function BarcodePrintPage() {
   const bulkPending = useMemo(() => parseBulkLines(bulkText).length, [bulkText]);
   const addBulk = () => {
     if (bulkPending === 0) return;
-    const { items: next, added, repeated, dropped } = addBulkItems(bulkItems, bulkText);
+    const { items: next, added, repeated, dropped, capped } = addBulkItems(bulkItems, bulkText);
     setBulkItems(next);
     setBulkText('');
     setBulkSelected(sel => sel ?? next[0]?.barcode ?? null);
     const parts = [`${added}가지를 넣었습니다.`];
-    if (repeated > 0) parts.push(`이미 있는 바코드 ${repeated}번은 줄을 늘리지 않고 장수를 올렸습니다.`);
+    if (repeated > 0) parts.push(`이미 있는 바코드 ${repeated}번은 줄을 늘리지 않고 장수를 더했습니다.`);
+    if (capped > 0) parts.push(`한 가지에 ${MAX_LABEL_QTY}장까지라 ${capped}가지는 ${MAX_LABEL_QTY}장으로 줄였습니다.`);
     if (dropped > 0) parts.push(`목록은 ${MAX_BULK_ITEMS}가지까지라 ${dropped}줄은 넣지 못했습니다.`);
-    setBulkNote(repeated > 0 || dropped > 0 ? parts.join(' ') : null);
+    setBulkNote(repeated > 0 || dropped > 0 || capped > 0 ? parts.join(' ') : null);
   };
   const patchBulk = (code, patch) => setBulkItems(prev => prev.map(i => (i.barcode === code ? { ...i, ...patch } : i)));
   const stepBulkQty = (code, delta) => setBulkItems(prev => prev.map(i => (
@@ -367,7 +368,7 @@ export default function BarcodePrintPage() {
           aria-label="바코드 여러 개 입력"
           placeholder={bulkItems.length > 0
             ? '더 넣을 바코드를 한 줄에 하나씩 입력하세요'
-            : '바코드를 한 줄에 하나씩 입력하거나 스캔하세요\n\n엑셀에서 복사해 붙여넣어도 됩니다\n(칸 순서: 바코드 · 상품명 · 설명)'}
+            : '바코드를 한 줄에 하나씩 입력하거나 스캔하세요\n바코드 뒤에 한 칸 띄우고 숫자를 적으면 장수가 됩니다 (예: R264130860003 3)\n\n엑셀에서 복사해 붙여넣어도 됩니다\n(칸 순서: 바코드 · 장수 · 상품명 · 설명)'}
           autoCapitalize="off"
           autoCorrect="off"
           autoComplete="off"
