@@ -21,11 +21,11 @@ function shortDate(value) {
 
 /**
  * 라벨에서 "찾는 상품이 진열된 칸"을 표시하는 방식. 첫 번째가 기본.
- * 수량을 기본으로 둔 이유: 다른 칸에는 글자가 없어서 그것만으로 눈에 띄고, 몇 개 있어야 하는지도 같이 알 수 있다.
+ * 점이 기본이다: 과하지 않게 자리만 알려 준다 (사용자 결정).
  */
 export const MATCH_MARKS = [
-  { id: 'qty',    label: '수량 적기' },
   { id: 'dot',    label: '점(●) 찍기' },
+  { id: 'qty',    label: '수량 적기' },
   { id: 'invert', label: '셀 번호 반전' },
   { id: 'none',   label: '표시 안 함' },
 ];

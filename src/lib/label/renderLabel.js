@@ -414,8 +414,8 @@ function paint(ctx, data, markStyle, bars = []) {
   return Math.ceil(y + PAD_BOTTOM);
 }
 
-/** 라벨에 넣는 막대 바코드의 높이 (dots) = 9mm */
-const LABEL_BAR_HEIGHT = 72;
+/** 라벨에 넣는 막대 바코드의 높이 (dots) = 4mm. 라벨이 길어지지 않게 낮게 둔다 — 더 낮추면 스캐너를 조금만 기울여도 못 읽는다 */
+const LABEL_BAR_HEIGHT = 32;
 
 /**
  * 상품마다 막대 무늬를 정한다. 막대로 못 찍는 값(한글이 섞였거나 이 폭에 안 들어감)은 null → QR 로 찍는다.

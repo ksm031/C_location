@@ -166,9 +166,9 @@ test('matchTexts: 한 종이면 수량만, 여러 종이면 어느 상품인지�
   assert.deepEqual(matchTexts({ qty: 7, tails: ['890', '777'] }, 3), ['2종 7개', '7개']);
 });
 
-test('표시 방식: 기본은 수량, 끌 수 있다', () => {
-  assert.equal(DEFAULT_MATCH_MARK, 'qty');
-  assert.deepEqual(MATCH_MARKS.map(m => m.id), ['qty', 'dot', 'invert', 'none']);
+test('표시 방식: 기본은 점, 끌 수 있다', () => {
+  assert.equal(DEFAULT_MATCH_MARK, 'dot');
+  assert.deepEqual(MATCH_MARKS.map(m => m.id), ['dot', 'qty', 'invert', 'none']);
 });
 
 // ── 상품 바코드 종류 ─────────────────────────────────────────────────────────
