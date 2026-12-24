@@ -13,7 +13,7 @@
  */
 import {
   PAD_X, PAD_TOP, PAD_BOTTOM, SANS, MONO, font,
-  fitText, wrapText, chunkText, drawQr, scaleOf, rasterize, measureHeight, rasterizeFixed, clampWidthDots,
+  fitText, wrapText, chunkText, drawQr, drawBars, rasterize, measureHeight, rasterizeFixed, clampWidthDots,
 } from './renderLabel.js';
 import { planSymbol, BAR_HEIGHT_DOTS } from './barcodeSymbol.js';
 import { fitSteps, contentTop } from './labelPaper.js';
@@ -62,27 +62,6 @@ export function normalizeSpec({ name = '', barcode = '', type = 'code128', descr
 export function hasContent(spec) {
   const s = normalizeSpec(spec);
   return Boolean(s.name || s.barcode || s.description);
-}
-
-/**
- * 막대 무늬. x 는 첫 모듈 위치. 좌표는 8 dots/mm 기준이고, 실제로는 프린터의 점에 딱 맞춰 칠한다
- * (배율을 걸고 그리면 막대마다 굵기가 달라져 스캐너가 못 읽는다 — moduleDots 는 실제 점으로 정수가 되게 정해져 온다).
- */
-function drawBars(ctx, bits, x, y, moduleDots, height) {
-  const s = scaleOf(ctx);
-  const d = Math.max(1, Math.round(moduleDots * s));
-  const x0 = Math.round(x * s);
-  const y0 = Math.round(y * s);
-  const h = Math.max(1, Math.round(height * s));
-  ctx.save();
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  let run = 0;
-  for (let i = 0; i <= bits.length; i++) {
-    if (bits[i] === '1') { run++; continue; }
-    if (run > 0) ctx.fillRect(x0 + (i - run) * d, y0, run * d, h);
-    run = 0;
-  }
-  ctx.restore();
 }
 
 /**

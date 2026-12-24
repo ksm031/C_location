@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildLabelData, splitLocation, groupLocations } from '../src/lib/label/labelData.js';
+import { planProductBars } from '../src/lib/label/renderLabel.js';
+import { buildLabelData, splitLocation, groupLocations, matchTexts, MATCH_MARKS, DEFAULT_MATCH_MARK } from '../src/lib/label/labelData.js';
 import { qrMatrix } from '../src/lib/label/qr.js';
 
 /* ── 로케이션 단계 표기 ── */
@@ -129,4 +130,60 @@ test('qrMatrix: 같은 값은 같은 무늬, 빈 값은 null', () => {
   assert.notDeepEqual(qrMatrix('66-42C7-62-201'), qrMatrix('66-42C7-62-202'));
   assert.equal(qrMatrix(''), null);
   assert.equal(qrMatrix(null), null);
+});
+
+// ── 찾는 상품이 진열된 칸 표시 ───────────────────────────────────────────────
+
+test('buildLabelData: 찾는 상품이 진열된 로케이션에만 수량이 붙는다', () => {
+  const at = (code, ...items) => ({ location_code: code, items: items.map(([barcode, display_qty]) => ({ barcode, display_qty })) });
+  const report = {
+    reason: 'SHORTAGE',
+    tote_remaining_items: [{ barcode: '8801234567890', sys_qty: 1 }, { barcode: 'AB-777', sys_qty: 2 }],
+    locations: [
+      at('66-33B3-10-401', ['111', 9]),
+      at('66-33B3-10-403', [' 8801234567890 ', 3], ['111', 5], ['8801234567890', 1]),
+      at('66-33B3-10-406', ['8801234567890', 2], ['AB-777', 5]),
+      at('66-33B3-12-402', ['AB-777', undefined]),
+      { location_code: '66-33B3-14-403' },
+    ],
+  };
+  const d = buildLabelData(report, {});
+  assert.deepEqual(d.locations.map(l => l.match), [
+    null,
+    { qty: 4, tails: ['890'] },            // 같은 상품이 여러 번 진열됐으면 합친다
+    { qty: 7, tails: ['890', '777'] },
+    { qty: 1, tails: ['777'] },            // 수량을 모르면 1 (앱 상세 화면과 같은 규칙)
+    null,
+  ]);
+  assert.equal(d.matchedLocations, 3);
+  // 이미 확인해서 라벨에서 빠진 칸은 세지 않는다
+  assert.equal(buildLabelData(report, { '66-33B3-10-403': { result: 'found' } }).matchedLocations, 2);
+});
+
+test('matchTexts: 한 종이면 수량만, 여러 종이면 어느 상품인지도', () => {
+  assert.deepEqual(matchTexts({ qty: 4, tails: ['890'] }, 1), ['4개']);
+  assert.deepEqual(matchTexts({ qty: 4, tails: ['890'] }, 2), ['890 4개', '4개']);
+  assert.deepEqual(matchTexts({ qty: 7, tails: ['890', '777'] }, 3), ['2종 7개', '7개']);
+});
+
+test('표시 방식: 기본은 수량, 끌 수 있다', () => {
+  assert.equal(DEFAULT_MATCH_MARK, 'qty');
+  assert.deepEqual(MATCH_MARKS.map(m => m.id), ['qty', 'dot', 'invert', 'none']);
+});
+
+// ── 상품 바코드 종류 ─────────────────────────────────────────────────────────
+
+test('planProductBars: QR 이면 막대가 없고, 막대로 못 찍는 상품만 QR 로 돌린다', () => {
+  const products = [{ barcode: '8801234567890' }, { barcode: '한글바코드123' }];
+  assert.deepEqual(planProductBars(products, 'qr', 384), { bars: [null, null] });
+  for (const type of ['code128', 'code93']) {
+    const { bars, warning } = planProductBars(products, type, 384);
+    assert.equal(bars[0].kind, '1d', type);
+    assert.ok(bars[0].widthDots <= 384);
+    assert.equal(bars[1], null);
+    assert.match(warning, /…123 는 CODE (128|93) 로 이 폭에 찍을 수 없어 QR 로 찍습니다/);
+  }
+  assert.equal(planProductBars(products.slice(0, 1), 'code128', 384).warning, undefined);
+  // 304dpi 에서도 폭을 넘지 않는다
+  assert.ok(planProductBars(products, 'code128', 384, 12).bars[0].widthDots <= 384);
 });

@@ -20,6 +20,42 @@ function shortDate(value) {
 }
 
 /**
+ * 라벨에서 "찾는 상품이 진열된 칸"을 표시하는 방식. 첫 번째가 기본.
+ * 수량을 기본으로 둔 이유: 다른 칸에는 글자가 없어서 그것만으로 눈에 띄고, 몇 개 있어야 하는지도 같이 알 수 있다.
+ */
+export const MATCH_MARKS = [
+  { id: 'qty',    label: '수량 적기' },
+  { id: 'dot',    label: '점(●) 찍기' },
+  { id: 'invert', label: '셀 번호 반전' },
+  { id: 'none',   label: '표시 안 함' },
+];
+export const DEFAULT_MATCH_MARK = MATCH_MARKS[0].id;
+
+/**
+ * 로케이션의 진열 내역에서 찾는 상품만 모은다 (앱 상세 화면의 "N개 일치" 와 같은 규칙).
+ * @param {Set<string>} targets  찾는 상품의 바코드
+ * @returns {{ qty, tails: string[] }|null}  tails = 일치한 상품들의 바코드 뒤 세 자리. 없으면 null
+ */
+function matchIn(items, targets) {
+  const hits = (items ?? []).filter(i => targets.has(String(i?.barcode ?? '').trim()));
+  if (hits.length === 0) return null;
+  return {
+    qty:   hits.reduce((n, i) => n + (i.display_qty ?? 1), 0),
+    tails: [...new Set(hits.map(i => String(i.barcode).trim()))].map(b => b.slice(-3)),
+  };
+}
+
+/**
+ * 표시할 글자 후보 — 자리가 넉넉할 때 쓸 것부터.
+ * 찾는 상품이 여러 종이면 어느 상품인지도 적는다: '890 4개', 한 칸에 여러 종이면 '2종 7개'. 좁으면 수량만.
+ */
+export function matchTexts(match, productCount) {
+  const qty = `${match.qty}개`;
+  if (productCount <= 1) return [qty];
+  return [`${match.tails.length > 1 ? `${match.tails.length}종` : match.tails[0]} ${qty}`, qty];
+}
+
+/**
  * 등록 건 하나 → 라벨에 찍을 내용 (그리기와 분리된 순수 데이터).
  *
  * @param {object}  analysis             analyses 행
@@ -54,16 +90,25 @@ export function buildLabelData(analysis, checks = {}, { onlyUnchecked = true } =
     });
   }
 
+  // 같은 로케이션이 두 번 들어 있으면 진열 내역을 합쳐서 본다
+  const itemsAt = {};
+  for (const l of a.locations ?? []) {
+    if (l.location_code) (itemsAt[l.location_code] ??= []).push(...(l.items ?? []));
+  }
+
   const allCodes = [...new Set((a.locations ?? []).map(l => l.location_code).filter(Boolean))]
     .sort(compareLocation);
   const unchecked = allCodes.filter(code => !checks?.[code]);
   const codes = onlyUnchecked ? unchecked : allCodes;
 
+  const locations = codes.map(code => ({ code, short: code.replace(/^66-/, ''), match: matchIn(itemsAt[code], seen) }));
+
   return {
     kind:      KIND_LABEL[a.reason] ?? REASON_STYLE[a.reason]?.label ?? '',
     toteId:    a.tote_id ?? null,
     products,
-    locations: codes.map(code => ({ code, short: code.replace(/^66-/, '') })),
+    locations,                                                   // match = 찾는 상품이 진열된 칸이면 { qty, tails }
+    matchedLocations: locations.filter(l => l.match).length,
     totalLocations:     allCodes.length,
     uncheckedLocations: unchecked.length,
     onlyUnchecked,

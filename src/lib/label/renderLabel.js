@@ -19,7 +19,7 @@
  *   가로 = 인쇄 폭 (기본 384 dots = 48mm, 설정에서 줄일 수 있다) · 세로 = 내용만큼 (연속 용지)
  *   로케이션은 한 줄로 끊김 없이 내려간다.
  *
- * 상품 바코드는 QR 로 찍는다. 영문 섞인 상품 바코드는 CODE128 로 48mm 폭에
+ * 상품 바코드는 QR 이 기본이고 CODE 128 · 93 으로 바꿀 수 있다. 영문 섞인 상품 바코드는 CODE128 로 48mm 폭에
  * 안 들어가는데(52mm 이상), QR 은 2cm 안쪽에 들어간다. 로케이션은 글자로만 적는다.
  *
  * 좌표는 모두 8 dots/mm(203dpi) 기준이다. 해상도가 더 높은 프린터(304dpi = 12 dots/mm)는 캔버스를 그만큼
@@ -30,7 +30,8 @@
  */
 import { HEAD_WIDTH_DOTS, DOTS_PER_MM, packRgba, toRgba } from '../printer/bitmap.js';
 import { qrMatrix, QR_QUIET_MODULES } from './qr.js';
-import { groupLocations } from './labelData.js';
+import { planSymbol, barcodeTypeLabel } from './barcodeSymbol.js';
+import { groupLocations, matchTexts, DEFAULT_MATCH_MARK } from './labelData.js';
 
 export const PAD_X = 10;      // 양 끝 여백 (끝 dot 은 잘 안 찍히는 경우가 있다)
 /** 인쇄 폭 범위 (dots). 이보다 좁으면 QR 과 로케이션 한 줄이 들어가지 않는다. */
@@ -117,6 +118,27 @@ export function drawQr(ctx, rows, x, y, dots) {
   ctx.restore();
 }
 
+/**
+ * 막대 무늬. x 는 첫 모듈 위치. 좌표는 8 dots/mm 기준이고, 실제로는 프린터의 점에 딱 맞춰 칠한다
+ * (배율을 걸고 그리면 막대마다 굵기가 달라져 스캐너가 못 읽는다 — moduleDots 는 실제 점으로 정수가 되게 정해져 온다).
+ */
+export function drawBars(ctx, bits, x, y, moduleDots, height) {
+  const s = scaleOf(ctx);
+  const d = Math.max(1, Math.round(moduleDots * s));
+  const x0 = Math.round(x * s);
+  const y0 = Math.round(y * s);
+  const h = Math.max(1, Math.round(height * s));
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  let run = 0;
+  for (let i = 0; i <= bits.length; i++) {
+    if (bits[i] === '1') { run++; continue; }
+    if (run > 0) ctx.fillRect(x0 + (i - run) * d, y0, run * d, h);
+    run = 0;
+  }
+  ctx.restore();
+}
+
 function drawCheckbox(ctx, x, yMid, size = 26) {
   ctx.fillRect(x, yMid - size / 2, size, size);
   ctx.fillStyle = '#fff';
@@ -174,8 +196,13 @@ function paintHeader(ctx, data, y) {
  *   8801234567890
  *   ▓▓▓▓▓  2개
  *   ▓▓▓▓▓  부족          (초과 항목이면 '5개 / 남음', 구분 없는 재고조사는 '12개' 한 줄)
+ *
+ * bars = 막대 바코드로 찍을 때의 무늬 (planSymbol 결과). 이때는 막대가 폭을 다 쓰므로 수량은 그 아래 한 줄로:
+ *   8801234567890
+ *   ▌▌▐▌▌▐▐▌▌▐▌▌▐
+ *   2개 부족
  */
-function paintProduct(ctx, product, y) {
+function paintProduct(ctx, product, y, bars) {
   if (product.name) {
     ctx.font = font(32);
     for (const line of wrapText(ctx, product.name, CW, 3)) {
@@ -197,6 +224,18 @@ function paintProduct(ctx, product, y) {
       ctx.fillText(line, PAD_X, y + 18);
       y += px + 8;
     }
+  }
+
+  if (bars) {
+    y += 4;
+    drawBars(ctx, bars.bits, (W - bars.widthDots) / 2, y, bars.moduleDots, bars.heightDots);
+    y += bars.heightDots + 8;
+    if (product.qtyText) {
+      ctx.font = font(36);
+      ctx.fillText(fitText(ctx, product.qtyText, CW), PAD_X, y + 20);
+      y += 44;
+    }
+    return y + 4;
   }
 
   const rows = qrMatrix(product.barcode);
@@ -245,8 +284,9 @@ function paintProduct(ctx, product, y) {
  *   32A10 43 501 □
  *            502 □
  *         44 301 □
+ * 찾는 상품이 진열된 칸은 markStyle 대로 표시한다: 수량('4개') · 점(●) · 셀 번호 반전 · 표시 안 함.
  */
-function paintLocations(ctx, data, y) {
+function paintLocations(ctx, data, y, markStyle) {
   const title = data.onlyUnchecked && data.totalLocations !== data.uncheckedLocations
     ? `로케이션 미확인 ${data.uncheckedLocations}/${data.totalLocations}`
     : `로케이션 ${data.locations.length}곳`;
@@ -274,24 +314,76 @@ function paintLocations(ctx, data, y) {
   const cellAt = bayAt + bayLen + 1;
   const colOf = (r, i) => [0, areaLen, areaLen + r.parts[1].length, bayAt, cellAt][i];
 
+  // 수량(점)을 적을 칸이 있으면 그 자리를 남겨 두고 로케이션 글자를 맞춘다
+  const matches = markStyle === 'none' ? [] : data.locations.map(l => l.match).filter(Boolean);
+  let markRoom = 0;
+  if (markStyle === 'dot' && matches.length > 0) markRoom = 14 + 10;
+  if (markStyle === 'qty') {
+    ctx.font = font(20, SANS, 600);
+    for (const m of matches) markRoom = Math.max(markRoom, Math.ceil(ctx.measureText(matchTexts(m, data.products.length)[0]).width) + 10);
+  }
+
   // 글자 크기: 34px 에서 시작해 칸에 들어갈 때까지 줄인다
   let px = 34;
   let charW = 0;
   for (;;) {
     ctx.font = font(px, MONO, 700);
     charW = ctx.measureText('0').width;
-    if ((cellAt + cellLen) * charW <= textMax || px <= 18) break;
+    if ((cellAt + cellLen) * charW <= textMax - markRoom || px <= 18) break;
     px -= 2;
   }
 
+  /**
+   * 체크박스 왼쪽의 빈 자리에 수량이나 점을 놓는다. left = 로케이션 글자가 끝난 x.
+   * 자리가 없으면(아주 좁은 용지) 겹쳐 찍지 않고 false 를 돌려준다.
+   */
+  const paintMark = (match, left, mid) => {
+    const right = W - PAD_X - BOX - 12;
+    const room = right - left - 8;
+    if (markStyle === 'dot') {
+      if (room < 14) return false;
+      ctx.beginPath();
+      ctx.arc(right - 7, mid, 7, 0, Math.PI * 2);
+      ctx.fill();
+      return true;
+    }
+    // 들어가는 것 중 자세한 것부터, 같은 글자면 큰 것부터
+    for (const text of matchTexts(match, data.products.length)) {
+      for (const size of [26, 24, 22, 20, 18]) {
+        ctx.font = font(size, SANS, 600);
+        if (ctx.measureText(text).width > room) continue;
+        ctx.textAlign = 'right';
+        ctx.fillText(text, right, mid + 1);
+        ctx.textAlign = 'left';
+        return true;
+      }
+    }
+    return false;
+  };
+
   rows.forEach((r, n) => {
+    const match = markStyle === 'none' ? null : data.locations[n].match;
     if (n > 0 && r.from <= 3) { dashedRule(ctx, y + ZONE_GAP / 2 - 1); y += ZONE_GAP; }   // 베이까지 같으면(셀만 다르면) 붙여 쓴다
     const mid = y + ROW_H / 2;
     ctx.font = font(px, MONO, 700);
     if (!r.parts) {
-      ctx.fillText(fitText(ctx, r.code.replace(/^66-/, ''), textMax), textX, mid);
+      // 형식 밖의 코드는 칸이 없어서 뒤집을 셀 번호도 없다 → 점·수량으로 표시하고 그만큼 자리를 비워 둔다
+      const text = fitText(ctx, r.code.replace(/^66-/, ''), textMax - (match ? Math.max(markRoom, 60) : 0));
+      ctx.fillText(text, textX, mid);
+      if (match) paintMark(match, textX + ctx.measureText(text).width, mid);
     } else {
-      for (let i = r.from; i < r.parts.length; i++) ctx.fillText(r.parts[i], textX + colOf(r, i) * charW, mid);
+      const last = r.parts.length - 1;
+      for (let i = r.from; i < last; i++) ctx.fillText(r.parts[i], textX + colOf(r, i) * charW, mid);
+      const cellX = textX + cellAt * charW;
+      const cellW = r.parts[last].length * charW;
+      // 수량·점을 놓을 자리가 없으면 셀 번호를 뒤집어서라도 표시는 남긴다
+      if (match && (markStyle === 'invert' || !paintMark(match, cellX + cellW, mid))) {
+        ctx.fillRect(cellX - 5, mid - px / 2 - 2, cellW + 10, px + 4);
+        ctx.fillStyle = '#fff';
+      }
+      ctx.font = font(px, MONO, 700);
+      ctx.fillText(r.parts[last], cellX, mid);
+      ctx.fillStyle = '#000';
     }
     drawCheckbox(ctx, W - PAD_X - BOX, mid, BOX);
     y += ROW_H;
@@ -300,7 +392,7 @@ function paintLocations(ctx, data, y) {
 }
 
 /** 라벨 전체를 그리고 끝난 y 를 돌려준다 (높이 재기와 실제 그리기에 같이 쓴다) */
-function paint(ctx, data) {
+function paint(ctx, data, markStyle, bars = []) {
   ctx.fillStyle = '#000';
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
@@ -313,13 +405,32 @@ function paint(ctx, data) {
   }
   data.products.forEach((p, i) => {
     if (i > 0) { dashedRule(ctx, y + 4); y += 16; }
-    y = paintProduct(ctx, p, y);
+    y = paintProduct(ctx, p, y, bars[i]);
   });
   // 상품과 로케이션 사이: 두 줄 (가장 크게 나뉘는 자리)
   ctx.fillRect(PAD_X, y + 4, CW, 2);
   ctx.fillRect(PAD_X, y + 10, CW, 2);
-  y = paintLocations(ctx, data, y + 26);
+  y = paintLocations(ctx, data, y + 26, markStyle);
   return Math.ceil(y + PAD_BOTTOM);
+}
+
+/** 라벨에 넣는 막대 바코드의 높이 (dots) = 9mm */
+const LABEL_BAR_HEIGHT = 72;
+
+/**
+ * 상품마다 막대 무늬를 정한다. 막대로 못 찍는 값(한글이 섞였거나 이 폭에 안 들어감)은 null → QR 로 찍는다.
+ * @returns {{ bars: (object|null)[], warning?: string }}
+ */
+export function planProductBars(products, type, widthDots, dotsPerMm = DOTS_PER_MM) {
+  if (type === 'qr') return { bars: products.map(() => null) };
+  const plans = products.map(p => planSymbol(p.barcode, type, widthDots, { barHeightDots: LABEL_BAR_HEIGHT, dotsPerMm }));
+  const tail = (p) => `…${p.barcode.slice(-3)}`;
+  const failed = products.filter((_, i) => plans[i]?.error);
+  const warned = products.map((p, i) => ({ p, text: plans[i]?.warning })).filter(x => x.text);
+  const notes = [];
+  if (failed.length > 0) notes.push(`${failed.map(tail).join(', ')} 는 ${barcodeTypeLabel(type)} 로 이 폭에 찍을 수 없어 QR 로 찍습니다.`);
+  if (warned.length > 0) notes.push(products.length > 1 ? `${warned.map(x => tail(x.p)).join(', ')}: ${warned[0].text}` : warned[0].text);
+  return { bars: plans.map(p => (p && !p.error ? p : null)), ...(notes.length > 0 ? { warning: notes.join(' ') } : {}) };
 }
 
 /**
@@ -329,12 +440,16 @@ function paint(ctx, data) {
  * @param {object} opts
  * @param {number} opts.widthDots  인쇄 폭 (8 dots/mm 기준). 기본 384 = 48mm. 범위를 벗어나면 맞춰 자른다.
  * @param {number} opts.dotsPerMm  프린터 해상도. 기본 8 (203dpi). 12 (304dpi) 면 그림이 1.5배 촘촘해진다
- * @returns {{ bitmap, lengthMm, widthMm }}  bitmap = 1비트 그림 (폭 = widthDots × dotsPerMm ÷ 8)
+ * @param {string} opts.matchMark  찾는 상품이 진열된 칸의 표시 방식 (labelData.js 의 MATCH_MARKS)
+ * @param {string} opts.symbol     상품 바코드의 종류 'qr' | 'code128' | 'code93'
+ * @returns {{ bitmap, lengthMm, widthMm, warning? }}  bitmap = 1비트 그림 (폭 = widthDots × dotsPerMm ÷ 8)
  */
-export function renderLabel(data, { widthDots = HEAD_WIDTH_DOTS, dotsPerMm = DOTS_PER_MM } = {}) {
+export function renderLabel(data, { widthDots = HEAD_WIDTH_DOTS, dotsPerMm = DOTS_PER_MM, matchMark = DEFAULT_MATCH_MARK, symbol = 'qr' } = {}) {
   W = clampWidthDots(widthDots);
   CW = W - PAD_X * 2;
-  return rasterize(W, (ctx) => paint(ctx, data), dotsPerMm / DOTS_PER_MM);
+  const { bars, warning } = planProductBars(data.products, symbol, W, dotsPerMm);
+  const out = rasterize(W, (ctx) => paint(ctx, data, matchMark, bars), dotsPerMm / DOTS_PER_MM);
+  return warning ? { ...out, warning } : out;
 }
 
 /** 인쇄 폭을 허용 범위(25~72mm)로 맞춘다 */
