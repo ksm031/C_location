@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { paintBitmap, MIN_WIDTH_DOTS } from '../lib/label/renderLabel';
 import { isIOS } from '../lib/printer/p50Ble';
 import { DOTS_PER_MM, placeOnHead } from '../lib/printer/bitmap';
-import { PRINTERS, printerById, labelFeedFor, dialectFor } from '../lib/printer/printers';
+import { PRINTERS, printerById, labelFeedFor, dialectFor, headFor, releaseOthers } from '../lib/printer/printers';
 import { labelPaperPlan, MIN_LABEL_HEIGHT_MM, MAX_LABEL_HEIGHT_MM, MAX_LABEL_GAP_MM } from '../lib/label/labelPaper';
 import { notify } from '../lib/toast';
 import { explainError } from '../lib/printer/explainError';
@@ -10,7 +10,7 @@ import { explainError } from '../lib/printer/explainError';
 const SETTINGS_KEY = 'ps_print_settings';
 
 /**
- * 저장된 설정: { printer: 'p50', p50: { density, feedMm, widthMm, align }, peripage: { … }, bixolon: { … }, m220: { … } }
+ * 저장된 설정: { printer: 'p50', p50: { density, feedMm, widthMm, align }, peripage: { … }, peripage304: { … }, bixolon: { … }, m220: { … } }
  * 진하기·뒤 여백·인쇄 폭은 프린터와 용지마다 달라서 프린터별로 따로 둔다.
  *   feedMm  = 인쇄가 끝난 자리(헤드)에서 절취 칼날까지 용지를 더 내보내는 길이
  *   widthMm = 인쇄 폭. 헤드(48mm, M220 은 72mm)보다 좁은 용지를 쓸 때 줄인다
@@ -41,7 +41,8 @@ const ALIGN_LABEL = { left: '왼쪽', center: '가운데', right: '오른쪽' };
  *
  * 높이가 정해진 세로 flex 상자 안에 넣는다 (본문은 스크롤, 아래 버튼 줄은 고정).
  *
- * @param {(widthDots: number, pageDots?: number, pageTopDots?: number) => object|null} render
+ * @param {(widthDots: number, pageDots?: number, pageTopDots?: number, dotsPerMm?: number) => object|null} render
+ *        크기는 모두 8 dots/mm 기준으로 준다. dotsPerMm = 프린터 해상도 (8 또는 12) — 그림은 그 해상도로 만들어 돌려줘야 한다.
  *        인쇄 폭을 받아 { bitmap, lengthMm, warning? } 를 돌려준다. 찍을 내용이 없으면 null,
  *        만들 수 없으면 { error }. 값이 바뀔 때만 새 함수가 오도록 useCallback 으로 감싸서 넘긴다.
  *        스티커 용지일 때는 pageDots(그림 높이)도 온다 → 그 높이에 딱 맞춘 그림을 돌려줘야 한다.
@@ -110,6 +111,7 @@ export default function PrintPanel({
   const choosePrinter = (id) => {
     setError(null);
     setWarning(null);
+    releaseOthers(id);
     setSettings(prev => save({ ...prev, printer: printerById(id).id }));
   };
 
@@ -123,8 +125,14 @@ export default function PrintPanel({
     return () => { alive = false; };
   }, [printer, support]);
 
+  // 헤드: 한 줄의 점 수와 해상도. 아래의 크기(폭·높이·여백)는 모두 8 dots/mm 기준으로 다루고,
+  // 그림을 그릴 때와 프린터로 보낼 때만 실제 해상도로 바꾼다 (203dpi 면 그대로, 304dpi 면 1.5배)
+  const head = headFor(type);
+  const dotScale = head.dotsPerMm / DOTS_PER_MM;
+  const headWidthDots = Math.round(head.headDots / dotScale);
+
   // 인쇄 폭 (mm → dots). 입력 중에는 빈 값·범위 밖 값이 올 수 있어 여기서 맞춘다.
-  const widthDots = Math.max(MIN_WIDTH_DOTS, Math.min(type.headDots, Math.round((Number(cfg.widthMm) || 0) * DOTS_PER_MM) || type.headDots));
+  const widthDots = Math.max(MIN_WIDTH_DOTS, Math.min(headWidthDots, Math.round((Number(cfg.widthMm) || 0) * DOTS_PER_MM) || headWidthDots));
 
   // 스티커 용지에 찍는 화면이면 그 치수 (연속 용지면 null)
   const labelFeed = labelFeedFor(type, cfg);   // 'sensor' | 'seek' | 'pitch'
@@ -140,7 +148,7 @@ export default function PrintPanel({
   useEffect(() => {
     let rendered = null;
     try {
-      rendered = render(widthDots, pageDots ?? undefined, pageTopDots);
+      rendered = render(widthDots, pageDots ?? undefined, pageTopDots, head.dotsPerMm);
     } catch (e) {
       console.error('라벨 그리기 오류', e);
       rendered = { error: '라벨을 그리지 못했습니다' };
@@ -149,7 +157,7 @@ export default function PrintPanel({
     setLabel(ok ? rendered : null);
     setLabelIssue(ok ? null : (rendered?.error ?? null));
     if (ok && canvasRef.current) paintBitmap(canvasRef.current, rendered.bitmap);
-  }, [render, widthDots, pageDots, pageTopDots]);
+  }, [render, widthDots, pageDots, pageTopDots, head.dotsPerMm]);
 
   // 멈춰 둔 대기열은 그때의 프린터·용지 치수로 만든 그림이다 → 그 조건이 바뀌면 버린다.
   // 한 가지만 찍는 화면(직접 입력)은 대기열에 상품 이름이 없어서, 내용을 고치면 무엇이 남았는지 알 수 없다 → 같이 버린다
@@ -157,7 +165,7 @@ export default function PrintPanel({
   useEffect(() => {
     spoolWorkRef.current = null;
     setSpool(prev => (prev?.stopped ? null : prev));
-  }, [type.id, widthDots, pageDots, pageTopDots, labelFeed, singleRender, context]);
+  }, [type.id, widthDots, pageDots, pageTopDots, head.dotsPerMm, labelFeed, singleRender, context]);
   const dropSpool = () => { spoolWorkRef.current = null; setSpool(null); setError(null); setWarning(null); };
 
   // 창을 닫으면 진행 중인 인쇄를 멈춘다
@@ -166,8 +174,8 @@ export default function PrintPanel({
   // 스티커 용지는 한 장에 "라벨 높이 + 틈"만큼 움직이도록 이송 길이가 정해진다
   const feedDots  = sticker ? sticker.feedDots : Math.round(Math.max(0, Number(cfg.feedMm) || 0) * DOTS_PER_MM);
   const totalMm   = label ? Math.round(label.lengthMm + feedDots / DOTS_PER_MM) : 0;
-  const estSec    = label && type.rowsPerSecond ? Math.ceil((label.bitmap.heightDots + feedDots) / type.rowsPerSecond) : null;
-  const narrow    = widthDots < type.headDots;   // 헤드보다 좁게 찍는 중 → 어느 쪽에 붙일지 고를 수 있다
+  const estSec    = label && type.rowsPerSecond ? Math.ceil((label.bitmap.heightDots + feedDots * dotScale) / type.rowsPerSecond) : null;
+  const narrow    = widthDots < headWidthDots;   // 헤드보다 좁게 찍는 중 → 어느 쪽에 붙일지가 인쇄에 반영된다
 
   /** @param {boolean} resume  멈춘 대기열의 남은 장만 이어서 찍는다 */
   const handlePrint = async ({ acceptAll = false, rechoose = false, resume = false } = {}) => {
@@ -183,7 +191,7 @@ export default function PrintPanel({
       work = resume
         ? spoolWorkRef.current.filter(w => w.copies > w.sent).map(w => ({ title: w.title, copies: w.copies - w.sent, out: w.out }))
         : batch
-          ? queue.map(j => ({ title: j.title, copies: j.copies, out: j.render(widthDots, pageDots ?? undefined, pageTopDots) }))
+          ? queue.map(j => ({ title: j.title, copies: j.copies, out: j.render(widthDots, pageDots ?? undefined, pageTopDots, head.dotsPerMm) }))
           : [{ title: '', copies, out: label }];
     } catch (e) {
       console.error('라벨 그리기 오류', e);
@@ -209,6 +217,7 @@ export default function PrintPanel({
     let done = 0;   // 끝까지 보낸 가짓수
     try {
       // 기기 선택 창은 버튼을 누른 직후에만 뜬다 → 다른 await 보다 먼저
+      releaseOthers(type.id);
       if (rechoose) printer.forget();
       if (!printer.deviceName) {
         setPhase('connecting');
@@ -220,12 +229,12 @@ export default function PrintPanel({
       let acknowledged = true;
       for (const [index, w] of work.entries()) {
         if (batch) setBatchStep({ index, count: work.length });
-        const result = await printer.print(placeOnHead(w.out.bitmap, type.headDots, cfg.align), {
+        const result = await printer.print(placeOnHead(w.out.bitmap, head.headDots, cfg.align), {
           paper: sticker?.paper ?? 'continuous',
           density: cfg.density,
           dialect,
           copies: w.copies,
-          feedAfterDots: feedDots,
+          feedAfterDots: Math.round(feedDots * dotScale),
           signal: abort.signal,
           onSheetSent: () => { w.sent = Math.min(w.copies, w.sent + 1); showSpool(); },
           onProgress: ({ phase: p, sent, total }) => {
@@ -380,6 +389,7 @@ export default function PrintPanel({
               {PRINTERS.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
             </select>
           </label>
+          {type.modelHint && <p className="text-xs text-slate-400">{type.modelHint}</p>}
 
           {/* 스티커 용지: 정해진 길이로만 내보내는 프린터는 시작 위치를 사람이 맞춰야 한다 */}
           {sticker && labelFeed === 'pitch' && (
@@ -389,7 +399,7 @@ export default function PrintPanel({
           )}
           {sticker && labelFeed === 'seek' && (
             <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-              틈 감지(실험)를 켰습니다. 프린터 본체가 라벨 모드여야 합니다. 스티커가 안 나오거나 자리가 어긋나면 프린터 설정에서 끄세요.
+              {type.labelSeekText?.banner}
             </p>
           )}
 
@@ -404,25 +414,27 @@ export default function PrintPanel({
                     type="number"
                     inputMode="numeric"
                     min={MIN_WIDTH_DOTS / DOTS_PER_MM}
-                    max={type.headDots / DOTS_PER_MM}
+                    max={headWidthDots / DOTS_PER_MM}
                     value={cfg.widthMm}
                     onChange={e => update({ widthMm: e.target.value === '' ? '' : Number(e.target.value) || 0 })}
                     onBlur={() => update({ widthMm: Math.round(widthDots / DOTS_PER_MM) })}
                     className="w-20 border border-slate-200 rounded-lg px-2 py-1 text-center"
                   />
                 </label>
-                {narrow && (
-                  <select
-                    value={cfg.align}
-                    onChange={e => update({ align: e.target.value })}
-                    aria-label="좁은 용지의 위치"
-                    className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white"
-                  >
-                    {Object.entries(ALIGN_LABEL).map(([v, l]) => <option key={v} value={v}>{l}에 맞춤</option>)}
-                  </select>
-                )}
+                {/* 위치는 항상 보여준다 — 폭을 줄여야만 나타나면 이 프린터만 못 고르는 것처럼 보인다 */}
+                <select
+                  value={cfg.align}
+                  onChange={e => update({ align: e.target.value })}
+                  aria-label="인쇄 위치"
+                  className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white"
+                >
+                  {Object.entries(ALIGN_LABEL).map(([v, l]) => <option key={v} value={v}>{l}에 맞춤</option>)}
+                </select>
                 <span className="text-xs text-slate-400">
-                  {MIN_WIDTH_DOTS / DOTS_PER_MM}~{type.headDots / DOTS_PER_MM}mm · 용지가 좁아 양옆이 잘리면 줄이세요
+                  {MIN_WIDTH_DOTS / DOTS_PER_MM}~{headWidthDots / DOTS_PER_MM}mm (이 프린터의 헤드 폭이 {headWidthDots / DOTS_PER_MM}mm) ·{' '}
+                  {narrow
+                    ? '한쪽이 잘리면 위치를 바꿔 보세요'
+                    : '용지가 좁아 양옆이 잘리면 폭을 줄이세요. 위치는 폭을 줄였을 때 적용됩니다'}
                 </span>
               </div>
               {type.density && (
@@ -523,11 +535,10 @@ export default function PrintPanel({
                           onChange={e => update({ labelSeek: e.target.checked })}
                           className="accent-emerald-600"
                         />
-                        <span>틈 감지 사용 (실험 · 라벨 모드)</span>
+                        <span>{type.labelSeekText?.label}</span>
                       </label>
                       <p className="text-xs text-slate-400">
-                        프린터의 틈 감지 센서로 자리를 맞춥니다. 먼저 프린터 본체를 라벨 모드로 바꿔야 합니다 (용지 덮개를 열고 급지 버튼을 2초 이상).
-                        다음 틈까지 보내는 명령은 확인되지 않은 추정값이라 안 될 수 있습니다. 본체가 라벨 모드인 동안에는 연속 용지 인쇄(재고조사 라벨)가 달라질 수 있습니다.
+                        {type.labelSeekText?.note}
                       </p>
                     </div>
                   )}

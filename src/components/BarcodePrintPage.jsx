@@ -170,7 +170,7 @@ export default function BarcodePrintPage() {
   }, [type]);
 
   const render = useCallback(
-    (widthDots, pageDots, pageTopDots) => renderBarcodeLabel({ name, barcode, type, description }, { widthDots, pageDots, pageTopDots }),
+    (widthDots, pageDots, pageTopDots, dotsPerMm) => renderBarcodeLabel({ name, barcode, type, description }, { widthDots, pageDots, pageTopDots, dotsPerMm }),
     [name, barcode, type, description],
   );
 
@@ -178,9 +178,9 @@ export default function BarcodePrintPage() {
   const currentCode = current?.barcode ?? '';
   const currentName = current?.name ?? '';
   const renderCurrent = useCallback(
-    (widthDots, pageDots, pageTopDots) => renderBarcodeLabel(
+    (widthDots, pageDots, pageTopDots, dotsPerMm) => renderBarcodeLabel(
       { name: showName ? currentName : '', barcode: currentCode, type },
-      { widthDots, pageDots, pageTopDots },
+      { widthDots, pageDots, pageTopDots, dotsPerMm },
     ),
     [currentCode, currentName, showName, type],
   );
@@ -188,9 +188,9 @@ export default function BarcodePrintPage() {
     key: i.barcode,
     title: i.name || i.barcode,
     copies: normalizeLabelQty(i.qty),
-    render: (widthDots, pageDots, pageTopDots) => renderBarcodeLabel(
+    render: (widthDots, pageDots, pageTopDots, dotsPerMm) => renderBarcodeLabel(
       { name: showName ? i.name : '', barcode: i.barcode, type },
-      { widthDots, pageDots, pageTopDots },
+      { widthDots, pageDots, pageTopDots, dotsPerMm },
     ),
   })), [items, showName, type]);
 
@@ -199,9 +199,9 @@ export default function BarcodePrintPage() {
   const bulkName = bulkCurrent?.name ?? '';
   const bulkDescription = bulkCurrent?.description ?? '';
   const renderBulkCurrent = useCallback(
-    (widthDots, pageDots, pageTopDots) => renderBarcodeLabel(
+    (widthDots, pageDots, pageTopDots, dotsPerMm) => renderBarcodeLabel(
       { name: bulkName, barcode: bulkCode, type, description: bulkDescription },
-      { widthDots, pageDots, pageTopDots },
+      { widthDots, pageDots, pageTopDots, dotsPerMm },
     ),
     [bulkCode, bulkName, bulkDescription, type],
   );
@@ -209,9 +209,9 @@ export default function BarcodePrintPage() {
     key: i.barcode,
     title: i.name || i.barcode,
     copies: normalizeLabelQty(i.qty),
-    render: (widthDots, pageDots, pageTopDots) => renderBarcodeLabel(
+    render: (widthDots, pageDots, pageTopDots, dotsPerMm) => renderBarcodeLabel(
       { name: i.name, barcode: i.barcode, type, description: i.description },
-      { widthDots, pageDots, pageTopDots },
+      { widthDots, pageDots, pageTopDots, dotsPerMm },
     ),
   })), [bulkItems, type]);
 

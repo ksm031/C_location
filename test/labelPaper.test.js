@@ -81,7 +81,7 @@ test('실제로 보내는 작업의 이동 길이가 스티커 한 칸과 같다
 
 test('프린터마다 스티커 용지의 자리 맞춤 방법과 기본 치수가 있다', () => {
   const feed = Object.fromEntries(PRINTERS.map(p => [p.id, p.labelFeed]));
-  assert.deepEqual(feed, { p50: 'sensor', peripage: 'pitch', bixolon: 'pitch', m220: 'sensor' });
+  assert.deepEqual(feed, { p50: 'sensor', peripage: 'pitch', peripage304: 'pitch', bixolon: 'pitch', m220: 'sensor' });
   for (const p of PRINTERS) {
     assert.equal(p.defaults.labelHeightMm, 30, `${p.id}: 30mm 스티커가 기본`);
     assert.ok(labelPaperPlan(p.defaults, p.labelFeed).pageDots >= MIN_PRINT_AREA_MM * 8);
@@ -162,14 +162,20 @@ test('틈 감지(실험): 위 여백은 남기고 이송은 프린터에 맡긴�
 });
 
 test('틈 감지(실험)는 선택지가 있는 프린터에서, 켰을 때만 쓴다 — 기본은 꺼짐', () => {
-  assert.deepEqual(PRINTERS.filter(p => p.labelSeekOption).map(p => p.id), ['bixolon']);
-  const bx = printerById('bixolon');
-  assert.equal(bx.defaults.labelSeek, false);
-  assert.equal(labelFeedFor(bx, bx.defaults), 'pitch');
-  assert.equal(labelFeedFor(bx, { ...bx.defaults, labelSeek: true }), 'seek');
-  assert.equal(labelFeedFor(bx, undefined), 'pitch');
+  assert.deepEqual(PRINTERS.filter(p => p.labelSeekOption).map(p => p.id), ['peripage', 'peripage304', 'bixolon']);
+  for (const id of ['peripage', 'peripage304', 'bixolon']) {
+    const pr = printerById(id);
+    assert.equal(pr.defaults.labelSeek, false, id);
+    assert.equal(labelFeedFor(pr, pr.defaults), 'pitch', id);
+    assert.equal(labelFeedFor(pr, { ...pr.defaults, labelSeek: true }), 'seek', id);
+    assert.equal(labelFeedFor(pr, undefined), 'pitch', id);
+    // 화면에 보일 말이 프린터마다 있어야 한다 (라벨 모드로 바꾸라는 안내는 Bixolon 에만 맞는다)
+    assert.ok(pr.labelSeekText.label && pr.labelSeekText.note && pr.labelSeekText.banner, id);
+  }
+  assert.match(printerById('bixolon').labelSeekText.banner, /라벨 모드/);
+  assert.doesNotMatch(printerById('peripage').labelSeekText.banner, /라벨 모드/);
   // 선택지가 없는 프린터는 설정에 값이 섞여 들어와도 바뀌지 않는다
-  assert.equal(labelFeedFor(printerById('peripage'), { labelSeek: true }), 'pitch');
+  assert.equal(labelFeedFor(printerById('m220'), { labelSeek: true }), 'sensor');
   assert.equal(labelFeedFor(printerById('p50'), { labelSeek: true }), 'sensor');
 });
 

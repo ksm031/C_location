@@ -151,3 +151,57 @@ test('크기 정하기: 1 dot 뿐이면 좌우 여백을 줄여서라도 2 dots 
     }
   }
 });
+
+// ── 해상도가 다른 프린터 (304dpi = 12 dots/mm) ───────────────────────────────
+
+test('304dpi: 막대 굵기는 프린터의 실제 점으로 정수 — 크기는 8 dots/mm 기준으로 돌려준다', () => {
+  const at = (value, type, opts) => planSymbol(value, type, W, { dotsPerMm: 12, ...opts });
+  // 짧은 값: 가장 굵게 = 4점 (0.33mm). 203dpi 의 3점(0.375mm)을 넘지 않는 가장 큰 정수
+  const short = at('ABC-123', 'code128');
+  assert.equal(short.moduleDeviceDots, 4);
+  assert.equal(short.moduleDots, 4 / 1.5);
+  assert.equal(short.widthDots, short.bits.length * 4 / 1.5);
+  assert.equal(short.warning, undefined);
+  // 203dpi 에서 1점(0.125mm)밖에 안 되던 토트 번호: 3점(0.25mm)은 안 들어가지만 2점(0.167mm)으로는 들어간다
+  const tote = '66-RCRT0AR-26-361';
+  assert.equal(planSymbol(tote, 'code128', W).moduleDots, 1);
+  const tote304 = at(tote, 'code128');
+  assert.equal(tote304.moduleDeviceDots, 2);
+  assert.ok(tote304.bits.length * 3 > 576 - 6, '3점은 폭을 넘는다');
+  assert.match(tote304.warning, /가늘게\(0\.167mm\)/);
+  // 인쇄 폭(576점)을 넘지 않는다 · 좌우 여백은 음수가 아니다
+  for (const v of ['8801234567890', 'WHKR10123895329', 'S0037578477819', tote]) {
+    for (const t of ['code128', 'code93']) {
+      const p = at(v, t);
+      assert.ok(Number.isInteger(p.moduleDeviceDots) && p.moduleDeviceDots >= 1, `${v} ${t}`);
+      assert.ok(p.bits.length * p.moduleDeviceDots <= 576, `${v} ${t}`);
+      assert.ok(p.quietDots >= 0, `${v} ${t}`);
+    }
+  }
+});
+
+test('304dpi: 가늘게 찍힐 때의 안내는 실제 굵기(mm)로 적는다', () => {
+  // 203dpi: 1점 = 0.125mm (전과 같은 글)
+  const thin203 = planSymbol('8801234567890', 'code128', 200);
+  assert.match(thin203.warning, /가장 가늘게\(0\.125mm\)/);
+  // 304dpi: 같은 폭(25mm = 300점)에서 2점 = 0.167mm
+  const thin304 = planSymbol('8801234567890', 'code128', 200, { dotsPerMm: 12 });
+  assert.equal(thin304.moduleDeviceDots, 2);
+  assert.match(thin304.warning, /가늘게\(0\.167mm\)/);
+  assert.doesNotMatch(thin304.warning, /가장 가늘게/);
+});
+
+test('304dpi QR: 한 칸은 실제 점의 정수배, 크기 한도는 203dpi 때의 물리 크기를 넘지 않는다', () => {
+  const base = planSymbol('8801234567890', 'qr', W);
+  const fine = planSymbol('8801234567890', 'qr', W, { dotsPerMm: 12 });
+  assert.equal(base.moduleDots, 7);
+  assert.equal(fine.moduleDeviceDots, 10, '7 × 1.5 = 10.5 → 10점');
+  assert.ok(fine.moduleDots <= base.moduleDots);
+  assert.equal(fine.sizeDots, fine.rows.length * 10 / 1.5);
+  assert.equal(fine.quietDots, QR_QUIET_MODULES * 10 / 1.5);
+  // 스티커에 맞추느라 칸을 줄일 때: 2dot(0.25mm) 한도 = 3점
+  assert.equal(planSymbol('8801234567890', 'qr', W, { dotsPerMm: 12, qrMaxModuleDots: 2 }).moduleDeviceDots, 3);
+  assert.equal(planSymbol('8801234567890', 'qr', W, { dotsPerMm: 12, qrMaxModuleDots: 0 }).moduleDeviceDots, 3);
+  // 기본 해상도에서는 moduleDeviceDots 와 moduleDots 가 같다
+  assert.equal(base.moduleDeviceDots, base.moduleDots);
+});

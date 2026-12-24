@@ -22,6 +22,9 @@
  * 상품 바코드는 QR 로 찍는다. 영문 섞인 상품 바코드는 CODE128 로 48mm 폭에
  * 안 들어가는데(52mm 이상), QR 은 2cm 안쪽에 들어간다. 로케이션은 글자로만 적는다.
  *
+ * 좌표는 모두 8 dots/mm(203dpi) 기준이다. 해상도가 더 높은 프린터(304dpi = 12 dots/mm)는 캔버스를 그만큼
+ * 키워서(배율 1.5) 그린다 — 글자는 그 해상도로 또렷하게 나오고, QR·막대는 실제 점(dot)에 맞춰 칠한다.
+ *
  * 한글은 브라우저가 그리므로 프린터 폰트 문제가 없다. 그린 뒤 흑/백으로 가른(1비트)
  * 그림이 그대로 프린터로 나가고, 미리보기도 그 그림이다. 0번 행(맨 위)이 먼저 인쇄된다.
  */
@@ -88,16 +91,30 @@ export function chunkText(ctx, text, maxWidth) {
   return lines;
 }
 
-/** QR 무늬. (x, y) 는 첫 모듈 위치 — 둘레 여백은 호출 쪽이 비워 둔다 */
+/** 지금 캔버스의 배율 (인쇄 해상도 ÷ 8 dots/mm). 203dpi 면 1, 304dpi 면 1.5 */
+export const scaleOf = (ctx) => ctx.getTransform?.().a || 1;
+
+/**
+ * QR 무늬. (x, y) 는 첫 모듈 위치 — 둘레 여백은 호출 쪽이 비워 둔다.
+ * dots = 한 칸의 크기 (8 dots/mm 기준, 소수일 수 있다). 실제 점으로는 정수가 되게 정해서 넘긴다:
+ * 배율을 걸고 그리면 칸마다 굵기가 달라지므로, 여기서는 배율을 풀고 실제 점 좌표로 칠한다.
+ */
 export function drawQr(ctx, rows, x, y, dots) {
+  const s = scaleOf(ctx);
+  const d = Math.max(1, Math.round(dots * s));
+  const x0 = Math.round(x * s);
+  const y0 = Math.round(y * s);
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   rows.forEach((row, r) => {
     let run = 0;
     for (let c = 0; c <= row.length; c++) {
       if (row[c] === '1') { run++; continue; }
-      if (run > 0) ctx.fillRect(x + (c - run) * dots, y + r * dots, run * dots, dots);
+      if (run > 0) ctx.fillRect(x0 + (c - run) * d, y0 + r * d, run * d, d);
       run = 0;
     }
   });
+  ctx.restore();
 }
 
 function drawCheckbox(ctx, x, yMid, size = 26) {
@@ -183,7 +200,9 @@ function paintProduct(ctx, product, y) {
   }
 
   const rows = qrMatrix(product.barcode);
-  const dots = rows ? qrDots(rows.length, Math.min(156, Math.floor(W * 0.41)), 3, 7) : 0;
+  // 한 칸은 실제 점의 정수배로 정한다 (0.375~0.875mm) → dots 는 8 dots/mm 기준이라 소수일 수 있다
+  const s = scaleOf(ctx);
+  const dots = rows ? qrDots(rows.length, Math.min(156, Math.floor(W * 0.41)) * s, Math.ceil(3 * s), Math.floor(7 * s)) / s : 0;
   const size = rows ? rows.length * dots : 0;
   const quiet = QR_QUIET_MODULES * dots;
   const top = y + (rows ? Math.max(8, quiet - 8) : 6);   // 윗줄의 아래 여백이 이미 8 dots 쯤 있다
@@ -308,13 +327,14 @@ function paint(ctx, data) {
  *
  * @param {object} data  buildLabelData() 결과
  * @param {object} opts
- * @param {number} opts.widthDots  인쇄 폭 (dots). 기본 384 = 48mm. 범위를 벗어나면 맞춰 자른다.
- * @returns {{ bitmap, lengthMm, widthMm }}  bitmap = 1비트 그림 (폭 = widthDots)
+ * @param {number} opts.widthDots  인쇄 폭 (8 dots/mm 기준). 기본 384 = 48mm. 범위를 벗어나면 맞춰 자른다.
+ * @param {number} opts.dotsPerMm  프린터 해상도. 기본 8 (203dpi). 12 (304dpi) 면 그림이 1.5배 촘촘해진다
+ * @returns {{ bitmap, lengthMm, widthMm }}  bitmap = 1비트 그림 (폭 = widthDots × dotsPerMm ÷ 8)
  */
-export function renderLabel(data, { widthDots = HEAD_WIDTH_DOTS } = {}) {
+export function renderLabel(data, { widthDots = HEAD_WIDTH_DOTS, dotsPerMm = DOTS_PER_MM } = {}) {
   W = clampWidthDots(widthDots);
   CW = W - PAD_X * 2;
-  return rasterize(W, (ctx) => paint(ctx, data));
+  return rasterize(W, (ctx) => paint(ctx, data), dotsPerMm / DOTS_PER_MM);
 }
 
 /** 인쇄 폭을 허용 범위(25~72mm)로 맞춘다 */
@@ -324,41 +344,48 @@ export function clampWidthDots(widthDots) {
 
 /**
  * 그리기 함수가 쓰는 높이를 잰다: 작은 캔버스에 한 번 그려 본다 (밖으로 나간 부분은 버려진다).
- * @param {number} width
- * @param {(ctx) => number} paintFn   그리고 끝난 y(= 높이)를 돌려준다
+ * @param {number} width              폭 (8 dots/mm 기준)
+ * @param {(ctx) => number} paintFn   그리고 끝난 y(= 높이, 8 dots/mm 기준)를 돌려준다
+ * @param {number} [scale]            인쇄 해상도 ÷ 8 dots/mm — 실제 그릴 때와 같은 배율로 재야 줄바꿈이 같다
  */
-export function measureHeight(width, paintFn) {
+export function measureHeight(width, paintFn, scale = 1) {
   const probe = document.createElement('canvas');
-  probe.width = width;
+  probe.width = Math.round(width * scale);
   probe.height = 8;
-  return paintFn(probe.getContext('2d'));
+  const ctx = probe.getContext('2d');
+  ctx.scale(scale, scale);
+  return paintFn(ctx);
 }
 
 /**
  * 정해진 크기의 흰 바탕에 그려 1비트 그림으로 만든다.
+ * 크기와 그리기 좌표는 8 dots/mm 기준, 나오는 그림은 scale 배 촘촘하다 (scale = 인쇄 해상도 ÷ 8 dots/mm).
  * @returns {{ bitmap, lengthMm, widthMm }}
  */
-export function rasterizeFixed(width, height, paintFn) {
+export function rasterizeFixed(width, height, paintFn, scale = 1) {
   const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
+  canvas.width = Math.round(width * scale);
+  canvas.height = Math.ceil(height * scale);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, width, height);
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.scale(scale, scale);
   paintFn(ctx);
 
-  const bitmap = packRgba(ctx.getImageData(0, 0, width, height).data, width, height);
-  return { bitmap, lengthMm: height / DOTS_PER_MM, widthMm: width / DOTS_PER_MM };
+  const bitmap = packRgba(ctx.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height);
+  const dotsPerMm = DOTS_PER_MM * scale;
+  return { bitmap, lengthMm: canvas.height / dotsPerMm, widthMm: canvas.width / dotsPerMm };
 }
 
 /**
  * 그리기 함수 → 1비트 그림. 길이는 내용만큼 (연속 용지).
- * @param {number} width                    폭 (dots)
+ * @param {number} width                    폭 (8 dots/mm 기준)
  * @param {(ctx) => number} paintFn         그리고 끝난 y(= 높이)를 돌려준다. 두 번 불린다
+ * @param {number} [scale]                  인쇄 해상도 ÷ 8 dots/mm
  * @returns {{ bitmap, lengthMm, widthMm }}
  */
-export function rasterize(width, paintFn) {
-  return rasterizeFixed(width, measureHeight(width, paintFn), paintFn);
+export function rasterize(width, paintFn, scale = 1) {
+  return rasterizeFixed(width, measureHeight(width, paintFn, scale), paintFn, scale);
 }
 
 /** 1비트 그림을 캔버스에 그린다 (미리보기 · 이미지 저장) */

@@ -10,7 +10,7 @@
  * P50 과 같은 계열이라 BLE 구조가 같다 (FF00 서비스, FF01 응답, FF02 쓰기, FF03 흐름 제어).
  * 그림은 P50 과 달리 압축 없이 표준 ESC/POS 래스터(GS v 0)로 보낸다.
  *
- * 검증 상태: 이 앱에서는 실기기로 아직 확인하지 못했다. 동작이 다르면 고칠 곳은 이 파일이다.
+ * 검증 상태: 실기기에서 연속 용지 인쇄는 됐다 (2026-12-24). 나머지는 THIRD_PARTY.md 의 표 참고. 동작이 다르면 고칠 곳은 이 파일이다.
  */
 import { cmdRasterBand, cmdFeedDots } from './escpos.js';
 import { concatBytes } from './p50Protocol.js';
@@ -49,6 +49,20 @@ export const cmdStart = () => Uint8Array.of(0x10, 0xff, 0xfe, 0x01, 0, 0, 0, 0, 
 /** 10 FF FE 45 — 작업 끝 표시. 프린터가 여기까지 읽으면 FF01 로 AA 를 보낸다 */
 export const cmdEnd = () => Uint8Array.of(0x10, 0xff, 0xfe, 0x45);
 
+/**
+ * 1D 0C — 그림 뒤에 다음 용지 경계(스티커 사이 틈)를 찾아 멈춘다. **실험용이다.**
+ * 근거: 펌웨어 V1.22 분석(aaa4xu)의 "빈 행 넷 + 경계 찾기", 제조사 앱 분석(0x0aa/peripage-python)의
+ * "라벨 모드에서 그림 뒤에 보내는 명령". 둘 다 실기기로 시험했다는 기록은 없다.
+ * 용지 종류 설정(10 FF 10 03 n)은 보내지 않는다: 펌웨어마다 번호가 다르다는 분석이 있고 프린터에 설정이 남는다.
+ */
+export const cmdSeekGap = () => Uint8Array.of(0x1d, 0x0c);
+
+/**
+ * FF01 의 "OK" — 경계 찾기를 마쳤다 (V1.22 분석: 경계 찾기를 넣은 작업은 끝 표시에 AA 로 답하지 않고,
+ * 찾기가 끝난 뒤 OK 를 보낸다). 진하기 명령의 응답도 "OK" 라서, 꼬리를 보낸 뒤에 온 것만 이 뜻으로 읽는다.
+ */
+export const isSeekDoneReply = (bytes) => Boolean(bytes) && bytes.length === 2 && bytes[0] === 0x4f && bytes[1] === 0x4b;
+
 /** 10 FF 10 00 n — 진하기 (FF01 로 "OK" 가 온다) */
 export function cmdDensity(level = DEFAULT_DENSITY) {
   const n = Math.max(MIN_DENSITY, Math.min(MAX_DENSITY, Math.round(Number(level))));
@@ -82,9 +96,9 @@ export const isEndReply = (bytes) => Boolean(bytes) && Array.from(bytes).include
  * @returns {{ setup: Uint8Array, blocks: Uint8Array[], tail: Uint8Array }}
  *   setup  진하기 (작업 앞에 한 번)
  *   blocks 블록마다 시작 + 래스터 — 하나하나가 완결된 명령 묶음
- *   tail   뒤 여백 이송 + 끝 표시
+ *   tail   뒤 여백 이송 + 끝 표시. paper 가 'gap' 이면 (실험) 이송 대신 다음 틈 찾기 + 끝 표시
  */
-export function buildJob(bitmap, { density = DEFAULT_DENSITY, feedAfterDots = 0 } = {}) {
+export function buildJob(bitmap, { density = DEFAULT_DENSITY, feedAfterDots = 0, paper = 'continuous' } = {}) {
   const blocks = [];
   for (let y = 0; y < bitmap.heightDots; y += BLOCK_ROWS) {
     const rows = Math.min(BLOCK_ROWS, bitmap.heightDots - y);
@@ -93,6 +107,6 @@ export function buildJob(bitmap, { density = DEFAULT_DENSITY, feedAfterDots = 0 
   return {
     setup: cmdDensity(density),
     blocks,
-    tail: concatBytes([cmdFeedDots(feedAfterDots), cmdEnd()]),
+    tail: concatBytes([paper === 'gap' ? cmdSeekGap() : cmdFeedDots(feedAfterDots), cmdEnd()]),
   };
 }

@@ -2,11 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createBitmap } from '../src/lib/printer/bitmap.js';
 import {
-  cmdStart, cmdEnd, cmdDensity, readGrant, readPacketBytes, isEndReply, buildJob,
+  cmdStart, cmdEnd, cmdDensity, cmdSeekGap, readGrant, readPacketBytes, isEndReply, isSeekDoneReply, buildJob,
   BLOCK_ROWS, CHUNK_SIZE, NAME_PREFIXES,
 } from '../src/lib/printer/peripageProtocol.js';
 import { PeriPageSession } from '../src/lib/printer/peripageSession.js';
-import { PRINTERS, printerById } from '../src/lib/printer/printers.js';
+import { PRINTERS, printerById, headFor } from '../src/lib/printer/printers.js';
 
 const hex = (bytes) => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join(' ');
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -34,6 +34,7 @@ function parseStream(bytes) {
     }
     if (a === 0x10 && b === 0xff && c === 0xfe && d === 0x45) { out.ends++; out.order.push('end'); i += 4; continue; }
     if (a === 0x1b && b === 0x4a) { out.feed += c; out.order.push('feed'); i += 3; continue; }
+    if (a === 0x1d && b === 0x0c) { out.order.push('seek'); i += 2; continue; }
     if (a === 0x1d && b === 0x76 && c === 0x30 && d === 0x00) {
       const x = bytes[i + 4] | (bytes[i + 5] << 8);
       const y = bytes[i + 6] | (bytes[i + 7] << 8);
@@ -55,8 +56,9 @@ function parseStream(bytes) {
  *   window    처음 허용 개수
  *   packet    FF03 으로 알리는 한 번 쓰기 크기 (없으면 안 알림)
  *   replyEnd  끝 표시에 AA 로 답하는지
+ *   endReply  끝 표시에 답할 때 보내는 바이트 (기본 AA). 틈 찾기를 넣은 작업에 "OK" 로 답하는 펌웨어를 흉내 낼 때 바꾼다
  */
-function fakePeriPage({ initial = 'now', window = 4, packet = 100, replyEnd = true } = {}) {
+function fakePeriPage({ initial = 'now', window = 4, packet = 100, replyEnd = true, endReply = [0xaa] } = {}) {
   const writes = [];
   const all = [];
   let onStatus = () => {};
@@ -84,7 +86,7 @@ function fakePeriPage({ initial = 'now', window = 4, packet = 100, replyEnd = tr
         // 끝 표시까지 읽었으면 AA
         const n = all.length;
         if (replyEnd && n >= 4 && all[n - 4] === 0x10 && all[n - 3] === 0xff && all[n - 2] === 0xfe && all[n - 1] === 0x45) {
-          onStatus(Uint8Array.of(0xaa));
+          onStatus(Uint8Array.from(endReply));
         }
       }, 1);
     },
@@ -302,4 +304,81 @@ test('프린터 목록: PeriPage 는 BLE, 진하기 3단계, 이름으로 거른
     for (const key of ['deviceName', 'chooseDevice', 'forget', 'print']) assert.ok(key in p.driver, `${p.id}.${key}`);
     assert.ok(p.density === null || (p.density.min < p.density.max), p.id);
   }
+});
+
+// ── 틈 감지 (실험) ───────────────────────────────────────────────────────────
+
+test('PeriPage 틈 찾기 명령과 응답: 1D 0C · "OK"', () => {
+  assert.equal(hex(cmdSeekGap()), '1d 0c');
+  assert.equal(isSeekDoneReply(Uint8Array.of(0x4f, 0x4b)), true);
+  assert.equal(isSeekDoneReply(Uint8Array.of(0xaa)), false);
+  assert.equal(isSeekDoneReply(Uint8Array.of(0x45, 0x52, 0x31)), false, '"ER1" 은 아니다');
+  assert.equal(isSeekDoneReply(null), false);
+});
+
+test('PeriPage 틈 감지 작업: 그림 뒤에 고정 이송 없이 틈 찾기 + 끝 표시 (용지 종류 설정은 보내지 않는다)', () => {
+  const job = buildJob(stripes(384, 40), { feedAfterDots: 112, paper: 'gap' });
+  assert.equal(hex(job.tail), '1d 0c 10 ff fe 45');
+  const parsed = parseStream([...job.setup, ...job.blocks.flatMap(b => [...b]), ...job.tail]);
+  assert.deepEqual(parsed.order, ['density', 'start', 'raster', 'seek', 'end']);
+  assert.equal(parsed.feed, 0);
+  // 연속 용지(기본)는 전과 같다
+  assert.equal(hex(buildJob(stripes(384, 8), { feedAfterDots: 5 }).tail), '1b 4a 05 10 ff fe 45');
+});
+
+test('PeriPage 틈 감지 인쇄: 장마다 틈 찾기를 보내고, 끝 응답은 AA 든 "OK" 든 받는다', async () => {
+  for (const endReply of [[0xaa], [0x4f, 0x4b]]) {
+    const fake = fakePeriPage({ endReply });
+    const session = await open(fake);
+    const sent = [];
+    const result = await session.print(stripes(384, 30), { copies: 2, paper: 'gap', feedAfterDots: 0, onSheetSent: () => sent.push(1) });
+    assert.deepEqual(result, { acknowledged: true }, hex(endReply));
+    assert.deepEqual(parseStream(fake.all).order, ['density', 'start', 'raster', 'seek', 'end', 'start', 'raster', 'seek', 'end']);
+    assert.equal(sent.length, 2);
+  }
+});
+
+test('PeriPage: 틈 찾기를 안 시킨 작업에서는 "OK" 를 끝 응답으로 읽지 않는다 (진하기 명령의 응답과 같은 글자다)', async () => {
+  const fake = fakePeriPage({ endReply: [0x4f, 0x4b] });
+  const session = await open(fake);
+  const result = await session.print(stripes(384, 30), { feedAfterDots: 10 });
+  assert.deepEqual(result, { acknowledged: false });
+});
+
+// ── 해상도 (203dpi · 304dpi) ─────────────────────────────────────────────────
+
+test('PeriPage 는 해상도가 다른 두 기기를 따로 고른다: 203dpi(384점) · 304dpi(576점), 인쇄 폭은 둘 다 48mm', () => {
+  const a = printerById('peripage');
+  const b = printerById('peripage304');
+  assert.deepEqual(headFor(a), { headDots: 384, dotsPerMm: 8 });
+  assert.deepEqual(headFor(b), { headDots: 576, dotsPerMm: 12 });
+  for (const p of [a, b]) assert.equal(p.headDots / headFor(p).dotsPerMm, 48, p.id);
+  // 번갈아 쓸 때 저마다 고른 기기를 기억하게 연결(드라이버)이 따로다. 그 밖의 동작과 기본값은 같다
+  assert.notEqual(a.driver, b.driver);
+  assert.deepEqual(a.defaults, b.defaults);
+  assert.equal(a.labelFeed, b.labelFeed);
+  assert.notEqual(a.label, b.label);
+  // 잘못 골랐을 때 알아차리게 하는 말이 서로를 가리킨다
+  assert.match(a.modelHint, /304dpi/);
+  assert.match(b.modelHint, /203dpi/);
+});
+
+test('해상도를 안 적은 프린터는 203dpi (8 dots/mm)', () => {
+  for (const p of PRINTERS.filter(x => x.dotsPerMm == null)) {
+    assert.deepEqual(headFor(p), { headDots: p.headDots, dotsPerMm: 8 }, p.id);
+  }
+  assert.deepEqual(PRINTERS.filter(x => x.dotsPerMm != null).map(x => x.id), ['peripage', 'peripage304']);
+  assert.equal(headFor(printerById('m220')).headDots, 576, 'M220 은 203dpi 로 576점 = 72mm');
+});
+
+test('PeriPage 304dpi 작업: 한 줄 72바이트로 나가고, 이으면 원본 그림', async () => {
+  const bm = stripes(576, BLOCK_ROWS + 20);
+  const fake = fakePeriPage();
+  const session = await open(fake);
+  assert.deepEqual(await session.print(bm, { feedAfterDots: 144 }), { acknowledged: true });
+  const parsed = parseStream(fake.all);
+  assert.equal(parsed.rowBytes, 72);
+  assert.deepEqual(parsed.blockRows, [BLOCK_ROWS, 20]);
+  assert.deepEqual(parsed.raster, Array.from(bm.data));
+  assert.equal(parsed.feed, 144);
 });

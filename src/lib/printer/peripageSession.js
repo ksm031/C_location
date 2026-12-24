@@ -8,7 +8,7 @@
  * 허용 없이 밀어 넣으면 프린터 수신 버퍼가 넘쳐 그림이 깨진다.
  */
 import {
-  buildJob, cmdStart, readGrant, readPacketBytes, isEndReply,
+  buildJob, cmdStart, readGrant, readPacketBytes, isEndReply, isSeekDoneReply,
   CHUNK_SIZE, ASSUMED_INITIAL_CREDITS,
 } from './peripageProtocol.js';
 import { chunkBytes } from './p50Protocol.js';
@@ -25,6 +25,7 @@ export class PeriPageSession {
   #windowReady = false;     // 연결당 한 번: 처음 허용량을 확인했는지
   #endWaiter = null;
   #endLatched = false;
+  #seekPending = false;     // 다음 틈 찾기를 보냈고 아직 답을 못 받았다 → "OK" 도 끝으로 읽는다
   #opts;
 
   /**
@@ -58,7 +59,8 @@ export class PeriPageSession {
       waiter?.();
     });
     port.onStatus((bytes) => {
-      if (!isEndReply(bytes)) return;
+      if (!isEndReply(bytes) && !(this.#seekPending && isSeekDoneReply(bytes))) return;
+      this.#seekPending = false;
       const done = this.#endWaiter;
       this.#endWaiter = null;
       if (done) done(true);
@@ -121,11 +123,12 @@ export class PeriPageSession {
 
   /**
    * 비트맵을 인쇄한다.
-   * @returns {{ acknowledged: boolean }} 프린터가 끝 표시까지 받았다고 답했는지 (AA).
+   * @param {'continuous'|'gap'} options.paper  'gap' = (실험) 그림 뒤에 프린터가 다음 틈을 찾게 한다
+   * @returns {{ acknowledged: boolean }} 프린터가 끝 표시까지 받았다고 답했는지 (AA, 틈 찾기를 시켰으면 OK 도).
    *          true 여도 "다 받았다"는 뜻이지 종이가 나왔다는 보장은 아니다.
    */
-  async print(bitmap, { density, copies = 1, feedAfterDots = 0, signal, onProgress, onSheetSent } = {}) {
-    const job = buildJob(bitmap, { density, feedAfterDots });
+  async print(bitmap, { density, copies = 1, feedAfterDots = 0, paper = 'continuous', signal, onProgress, onSheetSent } = {}) {
+    const job = buildJob(bitmap, { density, feedAfterDots, paper });
     const count = Math.max(1, Math.round(copies) || 1);
     const perCopy = job.blocks.reduce((n, b) => n + b.length, 0);
     const total = perCopy * count;
@@ -151,10 +154,11 @@ export class PeriPageSession {
           onProgress?.({ phase: 'transfer', sent, total, copy, copies: count });
         });
       }
+      this.#seekPending = paper === 'gap';
       await this.#writeAll(job.tail);
 
       onProgress?.({ phase: 'printing', sent, total, copy, copies: count });
-      const ok = await this.#waitForEnd(signal);
+      const ok = await this.#waitForEnd(signal).finally(() => { this.#seekPending = false; });
       if (!ok) acknowledged = false;
       onSheetSent?.();
     }

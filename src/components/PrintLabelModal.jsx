@@ -16,7 +16,7 @@ export default function PrintLabelModal({ analysis, checks, onClose }) {
     [analysis, checks, onlyUnchecked],
   );
   const hasChecked = data.totalLocations !== data.uncheckedLocations;
-  const render = useCallback((widthDots) => renderLabel(data, { widthDots }), [data]);
+  const render = useCallback((widthDots, _pageDots, _pageTopDots, dotsPerMm) => renderLabel(data, { widthDots, dotsPerMm }), [data]);
 
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-3 md:p-4">

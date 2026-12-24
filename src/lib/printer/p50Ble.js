@@ -167,6 +167,18 @@ export class BleLabelPrinter {
     }
   }
 
+  /**
+   * 다른 프린터 항목을 쓰기 전에 연결을 놓아준다 (고른 기기는 기억한다).
+   * 같은 기기를 두 항목(PeriPage 203 · 304dpi)에서 고를 수 있어서, 안 놓으면 선택 창에 안 뜨거나
+   * 이쪽의 자동 끊기가 저쪽의 인쇄 도중에 연결을 끊는다.
+   * 이쪽이 연 연결이 없으면 건드리지 않는다 — 지금 이어진 연결은 다른 항목의 것이다.
+   */
+  release() {
+    if (this.#busy) return;
+    clearTimeout(this.#idleTimer);
+    if (this.#session) this.disconnect();
+  }
+
   disconnect() {
     clearTimeout(this.#idleTimer);
     this.#session = null;

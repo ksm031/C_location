@@ -12,7 +12,15 @@ import { BleLabelPrinter } from './p50Ble.js';
 import { PeriPageSession } from './peripageSession.js';
 import { NAME_PREFIXES } from './peripageProtocol.js';
 
-export const peripage = new BleLabelPrinter({
+const create = () => new BleLabelPrinter({
   namePrefixes: NAME_PREFIXES,
   createSession: (port) => new PeriPageSession(port),
 });
+
+/** 203dpi 기기 (한 줄 384점) */
+export const peripage = create();
+/**
+ * 304dpi 기기 (한 줄 576점). 통신은 같고 그림의 폭만 다르다 — 폭은 넘겨받는 그림이 정한다.
+ * 두 기기를 번갈아 쓸 때 저마다 고른 기기를 기억하도록 연결을 따로 둔다 (선택 창에는 둘 다 "PeriPage…" 로 뜬다).
+ */
+export const peripage304 = create();

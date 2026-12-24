@@ -13,11 +13,11 @@
  */
 import {
   PAD_X, PAD_TOP, PAD_BOTTOM, SANS, MONO, font,
-  fitText, wrapText, chunkText, drawQr, rasterize, measureHeight, rasterizeFixed, clampWidthDots,
+  fitText, wrapText, chunkText, drawQr, scaleOf, rasterize, measureHeight, rasterizeFixed, clampWidthDots,
 } from './renderLabel.js';
 import { planSymbol, BAR_HEIGHT_DOTS } from './barcodeSymbol.js';
 import { fitSteps, contentTop } from './labelPaper.js';
-import { inkRows, shiftRows } from '../printer/bitmap.js';
+import { DOTS_PER_MM, inkRows, shiftRows } from '../printer/bitmap.js';
 
 /** 스티커 용지의 위아래 여백 (dots). 모서리가 둥글어 끝까지 붙이지 않는다 */
 const PAGE_PAD = 8;
@@ -64,14 +64,25 @@ export function hasContent(spec) {
   return Boolean(s.name || s.barcode || s.description);
 }
 
-/** 막대 무늬. x 는 첫 모듈 위치 */
+/**
+ * 막대 무늬. x 는 첫 모듈 위치. 좌표는 8 dots/mm 기준이고, 실제로는 프린터의 점에 딱 맞춰 칠한다
+ * (배율을 걸고 그리면 막대마다 굵기가 달라져 스캐너가 못 읽는다 — moduleDots 는 실제 점으로 정수가 되게 정해져 온다).
+ */
 function drawBars(ctx, bits, x, y, moduleDots, height) {
+  const s = scaleOf(ctx);
+  const d = Math.max(1, Math.round(moduleDots * s));
+  const x0 = Math.round(x * s);
+  const y0 = Math.round(y * s);
+  const h = Math.max(1, Math.round(height * s));
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   let run = 0;
   for (let i = 0; i <= bits.length; i++) {
     if (bits[i] === '1') { run++; continue; }
-    if (run > 0) ctx.fillRect(x + (i - run) * moduleDots, y, run * moduleDots, height);
+    if (run > 0) ctx.fillRect(x0 + (i - run) * d, y0, run * d, h);
     run = 0;
   }
+  ctx.restore();
 }
 
 /**
@@ -109,11 +120,11 @@ function paint(ctx, spec, symbol, W, m, top = 0, nameLines = 2) {
 
   if (symbol?.kind === '1d') {
     gap();
-    drawBars(ctx, symbol.bits, Math.round((W - symbol.widthDots) / 2), y, symbol.moduleDots, symbol.heightDots);
+    drawBars(ctx, symbol.bits, (W - symbol.widthDots) / 2, y, symbol.moduleDots, symbol.heightDots);
     y += symbol.heightDots;
   } else if (symbol?.kind === 'qr') {
     gap(symbol.quietDots);
-    drawQr(ctx, symbol.rows, Math.round((W - symbol.sizeDots) / 2), y, symbol.moduleDots);
+    drawQr(ctx, symbol.rows, (W - symbol.sizeDots) / 2, y, symbol.moduleDots);
     y += symbol.sizeDots;
     after = symbol.quietDots;
   }
@@ -151,23 +162,25 @@ function paint(ctx, spec, symbol, W, m, top = 0, nameLines = 2) {
  *
  * @param {object} spec  { name, barcode, type, description } — 빈 칸은 그 줄을 뺀다
  * @param {object} opts
- * @param {number} opts.widthDots  인쇄 폭 (dots)
- * @param {number} [opts.pageDots] 그림 높이 (dots). 이 높이에 딱 맞춘 그림이 나온다. 없으면 내용만큼
- * @param {number} [opts.pageTopDots] 스티커 맨 위에서 그림이 시작되는 곳까지 (dots). 세로 가운데를 스티커 전체 기준으로 잡는다
+ * @param {number} opts.widthDots  인쇄 폭 (8 dots/mm 기준 — 아래 두 값도)
+ * @param {number} [opts.pageDots] 그림 높이. 이 높이에 딱 맞춘 그림이 나온다. 없으면 내용만큼
+ * @param {number} [opts.pageTopDots] 스티커 맨 위에서 그림이 시작되는 곳까지. 세로 가운데를 스티커 전체 기준으로 잡는다
+ * @param {number} [opts.dotsPerMm] 프린터 해상도. 기본 8 (203dpi). 12 (304dpi) 면 나오는 그림이 1.5배 촘촘하다
  * @returns null                                        인쇄할 내용이 없다
  *        | { error }                                   바코드를 만들 수 없거나, 한 장에 다 안 들어간다
  *        | { bitmap, lengthMm, widthMm, warning? }
  */
-export function renderBarcodeLabel(spec, { widthDots, pageDots, pageTopDots = 0 } = {}) {
+export function renderBarcodeLabel(spec, { widthDots, pageDots, pageTopDots = 0, dotsPerMm = DOTS_PER_MM } = {}) {
   const s = normalizeSpec(spec);
   if (!s.name && !s.barcode && !s.description) return null;
   const W = clampWidthDots(widthDots);
+  const scale = dotsPerMm / DOTS_PER_MM;   // 실제 점 ÷ 기준 점
 
   if (!pageDots) {
     const m = labelMetrics();
-    const symbol = planSymbol(s.barcode, s.type, W);
+    const symbol = planSymbol(s.barcode, s.type, W, { dotsPerMm });
     if (symbol?.error) return { error: symbol.error };
-    const out = rasterize(W, (ctx) => paint(ctx, s, symbol, W, m));
+    const out = rasterize(W, (ctx) => paint(ctx, s, symbol, W, m), scale);
     return symbol?.warning ? { ...out, warning: symbol.warning } : out;
   }
 
@@ -176,7 +189,7 @@ export function renderBarcodeLabel(spec, { widthDots, pageDots, pageTopDots = 0 
   const tried = new Set();
   for (const step of fitSteps(s.type === 'qr')) {
     const m = labelMetrics(step.scale, { padTop: PAGE_PAD, padBottom: PAGE_PAD });
-    const symbol = planSymbol(s.barcode, s.type, W, { barHeightDots: MIN_BAR_HEIGHT_DOTS, qrMaxModuleDots: step.qrMaxModuleDots });
+    const symbol = planSymbol(s.barcode, s.type, W, { barHeightDots: MIN_BAR_HEIGHT_DOTS, qrMaxModuleDots: step.qrMaxModuleDots, dotsPerMm });
     if (symbol?.error) return { error: symbol.error };
     // QR 크기 한도를 낮춰도 실제 크기가 그대로면 다시 재 볼 필요가 없다
     if (symbol?.kind === 'qr') {
@@ -184,7 +197,7 @@ export function renderBarcodeLabel(spec, { widthDots, pageDots, pageTopDots = 0 
       if (tried.has(key)) continue;
       tried.add(key);
     }
-    let height = measureHeight(W, (ctx) => paint(ctx, s, symbol, W, m, 0, step.nameLines));
+    let height = measureHeight(W, (ctx) => paint(ctx, s, symbol, W, m, 0, step.nameLines), scale);
     if (height > H) continue;
     if (symbol?.kind === '1d') {
       const grow = Math.min(H - height, MAX_BAR_HEIGHT_DOTS - symbol.heightDots);
@@ -194,11 +207,13 @@ export function renderBarcodeLabel(spec, { widthDots, pageDots, pageTopDots = 0 
     // 맨 위에 붙여 그린 뒤, 실제로 찍히는 부분(검은 점)이 스티커의 세로 가운데에 오도록 내린다.
     // 줄 높이가 아니라 찍힌 모양을 기준으로 해야 눈으로 볼 때 위아래 빈 자리가 같다.
     // 내릴 수 있는 한도는 남는 자리(H - height)까지 — 위아래 여백과 QR 둘레 여백을 지킨다.
-    const out = rasterizeFixed(W, H, (ctx) => paint(ctx, s, symbol, W, m, 0, step.nameLines));
+    const out = rasterizeFixed(W, H, (ctx) => paint(ctx, s, symbol, W, m, 0, step.nameLines), scale);
     const ink = inkRows(out.bitmap);
     if (ink) {
-      const target = contentTop(H, Math.max(0, Math.round(pageTopDots) || 0), ink.last - ink.first + 1);
-      out.bitmap = shiftRows(out.bitmap, Math.max(0, Math.min(H - height, target - ink.first)));
+      // 여기서부터는 그림의 실제 행(프린터의 점)으로 센다
+      const topRows = Math.max(0, Math.round((Number(pageTopDots) || 0) * scale));
+      const target = contentTop(out.bitmap.heightDots, topRows, ink.last - ink.first + 1);
+      out.bitmap = shiftRows(out.bitmap, Math.max(0, Math.min(Math.floor((H - height) * scale), target - ink.first)));
     }
     return symbol?.warning ? { ...out, warning: symbol.warning } : out;
   }
