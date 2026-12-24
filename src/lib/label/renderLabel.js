@@ -32,7 +32,8 @@ import { groupLocations } from './labelData.js';
 export const PAD_X = 10;      // 양 끝 여백 (끝 dot 은 잘 안 찍히는 경우가 있다)
 /** 인쇄 폭 범위 (dots). 이보다 좁으면 QR 과 로케이션 한 줄이 들어가지 않는다. */
 export const MIN_WIDTH_DOTS = 25 * DOTS_PER_MM;
-export const MAX_WIDTH_DOTS = HEAD_WIDTH_DOTS;
+/** 가장 넓은 헤드(Phomemo M220 · 72mm)까지. 프린터마다의 한도는 인쇄 창이 헤드 폭으로 다시 자른다 */
+export const MAX_WIDTH_DOTS = 72 * DOTS_PER_MM;
 // 그리는 동안의 폭. renderLabel() 이 시작할 때 정한다 (그리기는 동기라 겹쳐 돌지 않는다).
 let W = HEAD_WIDTH_DOTS;
 let CW = W - PAD_X * 2;       // 내용 폭
@@ -316,7 +317,7 @@ export function renderLabel(data, { widthDots = HEAD_WIDTH_DOTS } = {}) {
   return rasterize(W, (ctx) => paint(ctx, data));
 }
 
-/** 인쇄 폭을 허용 범위(25~48mm)로 맞춘다 */
+/** 인쇄 폭을 허용 범위(25~72mm)로 맞춘다 */
 export function clampWidthDots(widthDots) {
   return Math.max(MIN_WIDTH_DOTS, Math.min(MAX_WIDTH_DOTS, Math.round(Number(widthDots) || HEAD_WIDTH_DOTS)));
 }

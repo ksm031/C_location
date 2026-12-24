@@ -81,7 +81,7 @@ test('실제로 보내는 작업의 이동 길이가 스티커 한 칸과 같다
 
 test('프린터마다 스티커 용지의 자리 맞춤 방법과 기본 치수가 있다', () => {
   const feed = Object.fromEntries(PRINTERS.map(p => [p.id, p.labelFeed]));
-  assert.deepEqual(feed, { p50: 'sensor', peripage: 'pitch', bixolon: 'pitch' });
+  assert.deepEqual(feed, { p50: 'sensor', peripage: 'pitch', bixolon: 'pitch', m220: 'sensor' });
   for (const p of PRINTERS) {
     assert.equal(p.defaults.labelHeightMm, 30, `${p.id}: 30mm 스티커가 기본`);
     assert.ok(labelPaperPlan(p.defaults, p.labelFeed).pageDots >= MIN_PRINT_AREA_MM * 8);

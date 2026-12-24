@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { paintBitmap, MIN_WIDTH_DOTS } from '../lib/label/renderLabel';
 import { isIOS } from '../lib/printer/p50Ble';
 import { DOTS_PER_MM, placeOnHead } from '../lib/printer/bitmap';
-import { PRINTERS, printerById, labelFeedFor } from '../lib/printer/printers';
+import { PRINTERS, printerById, labelFeedFor, dialectFor } from '../lib/printer/printers';
 import { labelPaperPlan, MIN_LABEL_HEIGHT_MM, MAX_LABEL_HEIGHT_MM, MAX_LABEL_GAP_MM } from '../lib/label/labelPaper';
 import { notify } from '../lib/toast';
 import { explainError } from '../lib/printer/explainError';
@@ -10,13 +10,14 @@ import { explainError } from '../lib/printer/explainError';
 const SETTINGS_KEY = 'ps_print_settings';
 
 /**
- * 저장된 설정: { printer: 'p50', p50: { density, feedMm, widthMm, align }, peripage: { … }, bixolon: { … } }
+ * 저장된 설정: { printer: 'p50', p50: { density, feedMm, widthMm, align }, peripage: { … }, bixolon: { … }, m220: { … } }
  * 진하기·뒤 여백·인쇄 폭은 프린터와 용지마다 달라서 프린터별로 따로 둔다.
  *   feedMm  = 인쇄가 끝난 자리(헤드)에서 절취 칼날까지 용지를 더 내보내는 길이
- *   widthMm = 인쇄 폭. 헤드(48mm)보다 좁은 용지를 쓸 때 줄인다
+ *   widthMm = 인쇄 폭. 헤드(48mm, M220 은 72mm)보다 좁은 용지를 쓸 때 줄인다
  *   labelHeightMm · labelGapMm · labelTopMm = 스티커(갭 라벨) 용지의 치수 — 뜻은 lib/label/labelPaper.js.
  *             스티커에 찍는 화면(labelPaper)에서만 쓴다
  *   labelSeek = (실험) 프린터의 틈 감지를 쓴다 — 이 선택지가 있는 프린터에서만 (printers.js 의 labelSeekOption)
+ *   dialect = 명령 방식 — 고를 수 있는 프린터에서만 (printers.js 의 dialects)
  * 모두 실물로 맞춰야 하는 값이라 설정에서 바꿀 수 있게 둔다.
  */
 function loadSettings() {
@@ -127,6 +128,7 @@ export default function PrintPanel({
 
   // 스티커 용지에 찍는 화면이면 그 치수 (연속 용지면 null)
   const labelFeed = labelFeedFor(type, cfg);   // 'sensor' | 'seek' | 'pitch'
+  const dialect = dialectFor(type, cfg);       // 명령 방식을 고를 수 있는 프린터에서만 (아니면 undefined)
   const sticker = useMemo(
     () => (labelPaper ? labelPaperPlan(cfg, labelFeed) : null),
     [labelPaper, cfg, labelFeed],
@@ -221,6 +223,7 @@ export default function PrintPanel({
         const result = await printer.print(placeOnHead(w.out.bitmap, type.headDots, cfg.align), {
           paper: sticker?.paper ?? 'continuous',
           density: cfg.density,
+          dialect,
           copies: w.copies,
           feedAfterDots: feedDots,
           signal: abort.signal,
@@ -434,6 +437,22 @@ export default function PrintPanel({
                     className="flex-1 accent-emerald-600"
                   />
                 </label>
+              )}
+              {type.dialects && (
+                <div className="space-y-1">
+                  <label className="flex items-center gap-3">
+                    <span className="w-20 flex-shrink-0 text-xs">명령 방식</span>
+                    <select
+                      value={dialect}
+                      onChange={e => update({ dialect: e.target.value })}
+                      aria-label="명령 방식"
+                      className="border border-slate-200 rounded-lg px-2 py-1 text-sm bg-white"
+                    >
+                      {type.dialects.map(d => <option key={d.id} value={d.id}>{d.label}</option>)}
+                    </select>
+                  </label>
+                  <p className="text-xs text-slate-400">{type.dialects.find(d => d.id === dialect)?.hint}</p>
+                </div>
               )}
               {sticker && (
                 <div className="space-y-1.5">

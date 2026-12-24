@@ -15,6 +15,9 @@
  *
  * labelSeekOption = 설정에 "틈 감지 사용 (실험)" 을 보여준다. 켜면(설정의 labelSeek) labelFeed 대신
  *   'seek' 으로 찍는다: print() 에 paper: 'gap' 을 넘기고, 위 여백은 그대로 남긴다
+ *
+ * dialects = 명령 방식을 고를 수 있는 프린터 (자료마다 방식이 달라 실기기로 가려야 할 때).
+ *   [{ id, label, hint }] — 고른 id 를 print() 에 dialect 로 넘긴다. 설정의 dialect 에 저장한다
  */
 import { printer as p50, bluetoothSupport } from './p50Ble.js';
 import { bixolon, serialSupport } from './escposSerial.js';
@@ -22,6 +25,8 @@ import { HEAD_WIDTH_DOTS } from './bitmap.js';
 import { peripage } from './peripageBle.js';
 import { PRINT_ROWS_PER_SECOND, DEFAULT_DENSITY, MIN_DENSITY, MAX_DENSITY } from './p50Protocol.js';
 import * as PP from './peripageProtocol.js';
+import { phomemoM220 } from './phomemoBle.js';
+import * as PM from './phomemoProtocol.js';
 import { LABEL_PAPER_DEFAULTS } from '../label/labelPaper.js';
 
 export const PRINTERS = [
@@ -65,9 +70,31 @@ export const PRINTERS = [
     defaults: { feedMm: 12, widthMm: 48, align: 'center', labelSeek: false, ...LABEL_PAPER_DEFAULTS },
     doneText: '라벨을 프린터로 보냈습니다',
   },
+  {
+    id: 'm220',
+    label: 'Phomemo M220',
+    link: 'ble',
+    driver: phomemoM220,
+    support: bluetoothSupport,
+    headDots: PM.HEAD_DOTS,            // 203dpi · 인쇄 폭 72mm → 50mm 스티커를 폭 끝까지 쓸 수 있다
+    rowsPerSecond: null,               // 실측한 속도 값이 없다 → 시간 표시 생략
+    density: { min: PM.MIN_DENSITY, max: PM.MAX_DENSITY },
+    labelFeed: 'sensor',               // 용지 종류를 "틈 있는 라벨"로 알리면 프린터가 틈을 찾아 맞춘다 (M110 계열의 동작)
+    dialects: [
+      { id: 'label', label: '라벨 프린터 방식 (기본)', hint: '용지 종류(스티커 · 연속 용지)를 프린터에 알려 줍니다.' },
+      { id: 'plain', label: '일반 방식', hint: '기본 방식으로 안 나올 때 써 보세요. 진하기는 적용되지 않고, 용지 종류는 프린터에 맞춰져 있는 대로 찍습니다.' },
+    ],
+    // 좁은 롤은 오른쪽 벽에 붙는다는 기록(phomymo · espoolbuddy)을 따랐다 — 실물 확인 전
+    defaults: { density: PM.DEFAULT_DENSITY, feedMm: 12, widthMm: 50, align: 'right', dialect: PM.DEFAULT_DIALECT, ...LABEL_PAPER_DEFAULTS },
+    doneText: '라벨을 인쇄했습니다',
+  },
 ];
 
 export const printerById = (id) => PRINTERS.find(p => p.id === id) ?? PRINTERS[0];
 
 /** 스티커 용지에서 실제로 쓸 방법 — 프린터의 기본 방법에 사용자의 "틈 감지 사용 (실험)" 설정을 반영한다 */
 export const labelFeedFor = (printer, cfg) => (printer.labelSeekOption && cfg?.labelSeek ? 'seek' : printer.labelFeed);
+
+/** 실제로 쓸 명령 방식 (고를 수 없는 프린터는 undefined). 저장된 값이 목록에 없으면 첫 번째 것 */
+export const dialectFor = (printer, cfg) =>
+  printer.dialects ? (printer.dialects.find(d => d.id === cfg?.dialect) ?? printer.dialects[0]).id : undefined;

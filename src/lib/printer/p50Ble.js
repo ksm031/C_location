@@ -46,15 +46,18 @@ export class BleLabelPrinter {
   #idleTimer = null;
   #busy = false;
   #namePrefixes;
+  #advertisedServices;
   #createSession;
 
   /**
    * @param {object} opts
    * @param {string[]} opts.namePrefixes   선택 창에서 거를 광고 이름 접두어
+   * @param {number[]} [opts.advertisedServices]  광고에 싣는 서비스 번호 — 이름이 달라도 이것이 맞으면 목록에 보인다
    * @param {function} opts.createSession  (port) → { handshake(), print(bitmap, opts), battery?() }
    */
-  constructor({ namePrefixes, createSession }) {
+  constructor({ namePrefixes, advertisedServices = [], createSession }) {
     this.#namePrefixes = namePrefixes;
+    this.#advertisedServices = advertisedServices;
     this.#createSession = createSession;
   }
 
@@ -71,11 +74,16 @@ export class BleLabelPrinter {
    *                            (프린터 이름이 예상과 달라 목록이 비었을 때)
    */
   async chooseDevice({ acceptAll = false } = {}) {
-    // 서비스 UUID 로는 거르지 않는다: 이 프린터는 광고에 서비스를 싣지 않아 목록이 비게 된다
+    // 쓰는 서비스(FF00)로는 거르지 않는다: 광고에 싣지 않는 프린터라 목록이 비게 된다.
+    // 조건은 "이 중 하나라도 맞으면" 이다 → 이름 접두어, 또는 (알려진 경우) 광고에 싣는 서비스 번호
+    const filters = [
+      ...this.#namePrefixes.map(namePrefix => ({ namePrefix })),
+      ...this.#advertisedServices.map(service => ({ services: [service] })),
+    ];
     const device = await navigator.bluetooth.requestDevice(
       acceptAll
         ? { acceptAllDevices: true, optionalServices: [SERVICE_UUID] }
-        : { filters: this.#namePrefixes.map(namePrefix => ({ namePrefix })), optionalServices: [SERVICE_UUID] },
+        : { filters, optionalServices: [SERVICE_UUID] },
     );
     if (this.#device && this.#device !== device) this.disconnect();
     this.#device = device;
