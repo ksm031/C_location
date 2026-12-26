@@ -4,6 +4,8 @@ import SystemItemsPanel from './SystemItemsPanel';
 import ToteMemoModal from './ToteMemoModal';
 import { getImgs } from '../lib/imageUtils';
 import { cardDate, REASON_STYLE, compareLocation, checkOutcome, OUTCOME_STYLE, memoKeyOf, wmsProblemUrl, stockQtyText } from '../lib/utils';
+import { canCopyShortage, shortageReport } from '../lib/shortageReport';
+import { notify } from '../lib/toast';
 
 // 인쇄 코드(블루투스 · 압축)는 버튼을 누를 때만 내려받는다 — 인쇄 안 하는 사람의 첫 로딩을 늘리지 않게
 const PrintLabelModal = lazy(() => import('./PrintLabelModal'));
@@ -98,6 +100,20 @@ export default function DetailPanel({ analysis, checks, onCheck, onUncheck, star
       : { text: '초과', cls: 'text-yellow-600' });
   }
 
+  // 부족 건 결과를 엑셀 행으로 복사 (찾음 → 진열자 / 못 찾음 → 입고자)
+  const copyShortage = async () => {
+    const r = shortageReport(a, checks, user.nickname);
+    if (!r) { notify('로케이션 체크가 끝나야 복사할 수 있습니다'); return; }
+    try {
+      await navigator.clipboard.writeText(r.text);
+    } catch {
+      notify('복사 실패 — 다시 눌러 주세요');
+      return;
+    }
+    const who = r.outcome === 'found' ? '찾음 · 진열자' : '못 찾음 · 입고자';
+    notify(`복사됨 — ${who} ${r.person || '(이름 없음)'}${r.rows > 1 ? ` · ${r.rows}줄` : ''}`, 'info');
+  };
+
   // 정렬
   const sortedLocs = useMemo(() => {
     let list = [...locs];
@@ -167,6 +183,20 @@ export default function DetailPanel({ analysis, checks, onCheck, onUncheck, star
             >
               WMS조회↗
             </a>
+          )}
+          {/* 엑셀 행 복사 — 부족 건 · 지정 사용자만 */}
+          {a.tote_id && a.reason === 'SHORTAGE' && canCopyShortage(user) && (
+            <button
+              onClick={copyShortage}
+              title="찾음: 진열자 행 / 못 찾음: 입고자 행을 엑셀용으로 복사"
+              className={`flex-shrink-0 px-2 py-0.5 text-xs font-medium border rounded-md transition-colors ${
+                outcome === 'found'   ? 'text-green-700 bg-green-50 border-green-200 hover:bg-green-100'
+                : outcome === 'missing' ? 'text-red-700 bg-red-50 border-red-200 hover:bg-red-100'
+                : 'text-slate-400 bg-slate-50 border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              {outcome === 'found' ? '진열자 복사' : outcome === 'missing' ? '입고자 복사' : '결과 복사'}
+            </button>
           )}
         </div>
 
