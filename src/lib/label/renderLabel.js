@@ -5,6 +5,7 @@
  *
  *   [재고조사]        신고시각 신고자
  *   토트번호
+ *   토트번호의 CODE 128 (6mm 높이)
  *   ─────────────────────────────
  *   확인 상품
  *   상품이름
@@ -153,8 +154,8 @@ function dashedRule(ctx, y) {
 /** 모듈 굵기: 한 변이 limit dots 를 넘지 않는 선에서 가장 굵게 (min~max dots) */
 const qrDots = (moduleCount, limit, min, max) => Math.max(min, Math.min(max, Math.floor(limit / moduleCount)));
 
-// ── 머리줄: [재고조사] ………… 신고시각 신고자 / 토트번호 / 가로줄 ──
-function paintHeader(ctx, data, y) {
+// ── 머리줄: [재고조사] ………… 신고시각 신고자 / 토트번호 / 토트 바코드(CODE 128) / 가로줄 ──
+function paintHeader(ctx, data, y, toteBars) {
   const mid = y + 18;
   let left = PAD_X;
   if (data.kind) {
@@ -184,6 +185,10 @@ function paintHeader(ctx, data, y) {
     ctx.font = font(28, MONO, 700);
     ctx.fillText(fitText(ctx, data.toteId, CW), PAD_X, y + 16);
     y += 40;
+    if (toteBars) {
+      drawBars(ctx, toteBars.bits, (W - toteBars.widthDots) / 2, y, toteBars.moduleDots, toteBars.heightDots);
+      y += toteBars.heightDots + 12;
+    }
   }
   ctx.fillRect(PAD_X, y, CW, 2);   // 머리줄과 상품 사이
   return y + 12;
@@ -392,12 +397,12 @@ function paintLocations(ctx, data, y, markStyle) {
 }
 
 /** 라벨 전체를 그리고 끝난 y 를 돌려준다 (높이 재기와 실제 그리기에 같이 쓴다) */
-function paint(ctx, data, markStyle, bars = []) {
+function paint(ctx, data, markStyle, bars = [], toteBars = null) {
   ctx.fillStyle = '#000';
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
 
-  let y = paintHeader(ctx, data, PAD_TOP);
+  let y = paintHeader(ctx, data, PAD_TOP, toteBars);
   if (data.products.length > 0) {
     ctx.font = font(24);
     ctx.fillText(data.products.length > 1 ? `확인 상품 ${data.products.length}종` : '확인 상품', PAD_X, y + 14);
@@ -416,6 +421,27 @@ function paint(ctx, data, markStyle, bars = []) {
 
 /** 라벨에 넣는 막대 바코드의 높이 (dots) = 4mm. 라벨이 길어지지 않게 낮게 둔다 — 더 낮추면 스캐너를 조금만 기울여도 못 읽는다 */
 const LABEL_BAR_HEIGHT = 32;
+
+/**
+ * 토트 바코드의 높이 (dots) = 6mm. 손 스캐너용 CODE 128 의 권장 최소는 5mm 또는 길이의 15% 인데,
+ * 48mm 폭에 찍는 토트 바코드는 15% 가 최대 5.6mm 다. 거기에 몇 줄이 덜 찍혀도 읽히도록 조금 더 둔다.
+ */
+const TOTE_BAR_HEIGHT = 48;
+
+/**
+ * 토트번호의 CODE 128 무늬. 이 폭에 안 들어가면 bars 가 null 이고 번호만 찍는다.
+ * @returns {{ bars: object|null, warning?: string }}
+ */
+export function planToteBars(toteId, widthDots, dotsPerMm = DOTS_PER_MM) {
+  const plan = planSymbol(toteId, 'code128', widthDots, { barHeightDots: TOTE_BAR_HEIGHT, dotsPerMm });
+  if (!plan) return { bars: null };
+  if (plan.error) return { bars: null, warning: '토트 바코드는 이 폭에 들어가지 않아 번호만 찍습니다.' };
+  // 프린터의 점 하나가 막대 하나면 조금만 번지거나 빠져도 못 읽는다
+  if (plan.moduleDeviceDots === 1) {
+    return { bars: plan, warning: `토트 바코드의 막대가 ${1 / dotsPerMm}mm 로 가늘어 스캐너에 따라 안 읽힐 수 있습니다.` };
+  }
+  return { bars: plan };
+}
 
 /**
  * 상품마다 막대 무늬를 정한다. 막대로 못 찍는 값(한글이 섞였거나 이 폭에 안 들어감)은 null → QR 로 찍는다.
@@ -447,8 +473,10 @@ export function planProductBars(products, type, widthDots, dotsPerMm = DOTS_PER_
 export function renderLabel(data, { widthDots = HEAD_WIDTH_DOTS, dotsPerMm = DOTS_PER_MM, matchMark = DEFAULT_MATCH_MARK, symbol = 'qr' } = {}) {
   W = clampWidthDots(widthDots);
   CW = W - PAD_X * 2;
-  const { bars, warning } = planProductBars(data.products, symbol, W, dotsPerMm);
-  const out = rasterize(W, (ctx) => paint(ctx, data, matchMark, bars), dotsPerMm / DOTS_PER_MM);
+  const { bars, warning: productWarning } = planProductBars(data.products, symbol, W, dotsPerMm);
+  const tote = planToteBars(data.toteId, W, dotsPerMm);
+  const out = rasterize(W, (ctx) => paint(ctx, data, matchMark, bars, tote.bars), dotsPerMm / DOTS_PER_MM);
+  const warning = [tote.warning, productWarning].filter(Boolean).join(' ');
   return warning ? { ...out, warning } : out;
 }
 

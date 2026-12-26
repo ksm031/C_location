@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planProductBars } from '../src/lib/label/renderLabel.js';
+import { planProductBars, planToteBars } from '../src/lib/label/renderLabel.js';
 import { buildLabelData, splitLocation, groupLocations, matchTexts, MATCH_MARKS, DEFAULT_MATCH_MARK } from '../src/lib/label/labelData.js';
 import { qrMatrix } from '../src/lib/label/qr.js';
 
@@ -186,4 +186,28 @@ test('planProductBars: QR 이면 막대가 없고, 막대로 못 찍는 상품�
   assert.equal(planProductBars(products.slice(0, 1), 'code128', 384).warning, undefined);
   // 304dpi 에서도 폭을 넘지 않는다
   assert.ok(planProductBars(products, 'code128', 384, 12).bars[0].widthDots <= 384);
+});
+
+// ── 토트 바코드 ──────────────────────────────────────────────────────────────
+
+test('planToteBars: 토트번호를 CODE 128 로, 높이는 권장 최소(5mm · 길이의 15%) 이상', () => {
+  for (const id of ['66-RCRT60-19-421', '66-RCRT0AR-26-361']) {
+    for (const dpmm of [8, 12]) {
+      const { bars } = planToteBars(id, 384, dpmm);
+      assert.equal(bars.kind, '1d');
+      assert.ok(bars.widthDots <= 384);
+      assert.ok(bars.heightDots >= Math.max(40, bars.widthDots * 0.15), `${id} ${dpmm}`);
+      assert.ok(bars.quietDots >= bars.moduleDots * 10, '좌우 여백 10모듈');
+    }
+  }
+});
+
+test('planToteBars: 점 하나짜리 막대일 때만 알리고, 안 들어가면 번호만, 토트가 없으면 조용히 뺀다', () => {
+  const id = '66-RCRT60-19-421';
+  assert.match(planToteBars(id, 384, 8).warning, /0\.125mm/);
+  assert.equal(planToteBars(id, 384, 12).warning, undefined);   // 304dpi: 두 점 = 0.167mm
+  assert.equal(planToteBars(id, 576, 8).warning, undefined);
+  assert.equal(planToteBars(id, 200, 8).bars, null);
+  assert.match(planToteBars(id, 200, 8).warning, /번호만/);
+  assert.deepEqual(planToteBars(null, 384, 8), { bars: null });
 });
