@@ -5,7 +5,7 @@
  *
  *   [재고조사]        신고시각 신고자
  *   토트번호
- *   토트번호의 CODE 128 (6mm 높이)
+ *   토트번호의 CODE 128 (2mm 높이)
  *   ─────────────────────────────
  *   확인 상품
  *   상품이름
@@ -423,10 +423,10 @@ function paint(ctx, data, markStyle, bars = [], toteBars = null) {
 const LABEL_BAR_HEIGHT = 32;
 
 /**
- * 토트 바코드의 높이 (dots) = 6mm. 손 스캐너용 CODE 128 의 권장 최소는 5mm 또는 길이의 15% 인데,
- * 48mm 폭에 찍는 토트 바코드는 15% 가 최대 5.6mm 다. 거기에 몇 줄이 덜 찍혀도 읽히도록 조금 더 둔다.
+ * 토트 바코드의 높이 (dots) = 2mm. 상품 바코드보다 눈에 덜 띄게 그 절반으로 둔다 (사용자 결정).
+ * 손 스캐너용 권장 최소(5mm)보다 낮아서 스캐너를 막대와 나란히 맞춰야 읽힌다.
  */
-const TOTE_BAR_HEIGHT = 48;
+const TOTE_BAR_HEIGHT = LABEL_BAR_HEIGHT / 2;
 
 /**
  * 토트번호의 CODE 128 무늬. 이 폭에 안 들어가면 bars 가 null 이고 번호만 찍는다.

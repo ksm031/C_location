@@ -190,13 +190,13 @@ test('planProductBars: QR 이면 막대가 없고, 막대로 못 찍는 상품�
 
 // ── 토트 바코드 ──────────────────────────────────────────────────────────────
 
-test('planToteBars: 토트번호를 CODE 128 로, 높이는 권장 최소(5mm · 길이의 15%) 이상', () => {
+test('planToteBars: 토트번호를 CODE 128 로, 높이는 상품 바코드의 절반', () => {
   for (const id of ['66-RCRT60-19-421', '66-RCRT0AR-26-361']) {
     for (const dpmm of [8, 12]) {
       const { bars } = planToteBars(id, 384, dpmm);
       assert.equal(bars.kind, '1d');
       assert.ok(bars.widthDots <= 384);
-      assert.ok(bars.heightDots >= Math.max(40, bars.widthDots * 0.15), `${id} ${dpmm}`);
+      assert.equal(bars.heightDots, planProductBars([{ barcode: '8801234567890' }], 'code128', 384, dpmm).bars[0].heightDots / 2);
       assert.ok(bars.quietDots >= bars.moduleDots * 10, '좌우 여백 10모듈');
     }
   }
