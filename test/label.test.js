@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { planProductBars, planToteBars } from '../src/lib/label/renderLabel.js';
 import { buildLabelData, splitLocation, groupLocations, matchTexts, MATCH_MARKS, DEFAULT_MATCH_MARK } from '../src/lib/label/labelData.js';
+import { barcodeModules } from '../src/lib/label/barcodeSymbol.js';
 import { qrMatrix } from '../src/lib/label/qr.js';
 
 /* ── 로케이션 단계 표기 ── */
@@ -190,22 +191,24 @@ test('planProductBars: QR 이면 막대가 없고, 막대로 못 찍는 상품�
 
 // ── 토트 바코드 ──────────────────────────────────────────────────────────────
 
-test('planToteBars: 토트번호를 CODE 128 로, 높이는 상품 바코드의 절반', () => {
+test('planToteBars: 토트번호를 CODE 93 으로 48mm 에 0.25mm 굵기로, 높이는 상품 바코드의 절반', () => {
   for (const id of ['66-RCRT60-19-421', '66-RCRT0AR-26-361']) {
     for (const dpmm of [8, 12]) {
       const { bars } = planToteBars(id, 384, dpmm);
       assert.equal(bars.kind, '1d');
       assert.ok(bars.widthDots <= 384);
       assert.equal(bars.heightDots, planProductBars([{ barcode: '8801234567890' }], 'code128', 384, dpmm).bars[0].heightDots / 2);
-      assert.ok(bars.quietDots >= bars.moduleDots * 10, '좌우 여백 10모듈');
+      assert.equal(bars.bits, barcodeModules(id, 'code93'));
+      assert.equal(bars.moduleDots, 2);
     }
   }
 });
 
 test('planToteBars: 점 하나짜리 막대일 때만 알리고, 안 들어가면 번호만, 토트가 없으면 조용히 뺀다', () => {
   const id = '66-RCRT60-19-421';
-  assert.match(planToteBars(id, 384, 8).warning, /0\.125mm/);
-  assert.equal(planToteBars(id, 384, 12).warning, undefined);   // 304dpi: 두 점 = 0.167mm
+  assert.match(planToteBars(id, 280, 8).warning, /0\.125mm/);   // 35mm 폭
+  assert.equal(planToteBars(id, 384, 8).warning, undefined);
+  assert.equal(planToteBars(id, 384, 12).warning, undefined);
   assert.equal(planToteBars(id, 576, 8).warning, undefined);
   assert.equal(planToteBars(id, 200, 8).bars, null);
   assert.match(planToteBars(id, 200, 8).warning, /번호만/);

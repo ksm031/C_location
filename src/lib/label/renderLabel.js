@@ -5,7 +5,7 @@
  *
  *   [재고조사]        신고시각 신고자
  *   토트번호
- *   토트번호의 CODE 128 (2mm 높이)
+ *   토트번호의 CODE 93 (2mm 높이)
  *   ─────────────────────────────
  *   확인 상품
  *   상품이름
@@ -154,7 +154,7 @@ function dashedRule(ctx, y) {
 /** 모듈 굵기: 한 변이 limit dots 를 넘지 않는 선에서 가장 굵게 (min~max dots) */
 const qrDots = (moduleCount, limit, min, max) => Math.max(min, Math.min(max, Math.floor(limit / moduleCount)));
 
-// ── 머리줄: [재고조사] ………… 신고시각 신고자 / 토트번호 / 토트 바코드(CODE 128) / 가로줄 ──
+// ── 머리줄: [재고조사] ………… 신고시각 신고자 / 토트번호 / 토트 바코드(CODE 93) / 가로줄 ──
 function paintHeader(ctx, data, y, toteBars) {
   const mid = y + 18;
   let left = PAD_X;
@@ -429,11 +429,13 @@ const LABEL_BAR_HEIGHT = 32;
 const TOTE_BAR_HEIGHT = LABEL_BAR_HEIGHT / 2;
 
 /**
- * 토트번호의 CODE 128 무늬. 이 폭에 안 들어가면 bars 가 null 이고 번호만 찍는다.
+ * 토트번호의 CODE 93 무늬. 토트번호는 길어서 CODE 128 로는 48mm 에 0.125mm(203dpi) 로 가늘게 찍히는데,
+ * 93 은 0.25mm 로 들어간다. 대신 좌우 여백이 좁다(0.25~1.4mm) — 57mm 용지면 종이 가장자리가 여백 노릇을 한다.
+ * 이 폭에 안 들어가면 bars 가 null 이고 번호만 찍는다.
  * @returns {{ bars: object|null, warning?: string }}
  */
 export function planToteBars(toteId, widthDots, dotsPerMm = DOTS_PER_MM) {
-  const plan = planSymbol(toteId, 'code128', widthDots, { barHeightDots: TOTE_BAR_HEIGHT, dotsPerMm });
+  const plan = planSymbol(toteId, 'code93', widthDots, { barHeightDots: TOTE_BAR_HEIGHT, dotsPerMm });
   if (!plan) return { bars: null };
   if (plan.error) return { bars: null, warning: '토트 바코드는 이 폭에 들어가지 않아 번호만 찍습니다.' };
   // 프린터의 점 하나가 막대 하나면 조금만 번지거나 빠져도 못 읽는다
