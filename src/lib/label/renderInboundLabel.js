@@ -1,85 +1,92 @@
 /**
- * 입고 대기 라벨 그리기 (브라우저 캔버스). 연속 용지라 상품 수만큼 아래로 길어진다.
+ * 입고 대기 라벨 그리기 (브라우저 캔버스). 상품 하나에 스티커 한 장.
  *
- *   외부 발주번호
- *   148360051
- *   ▌▌▌ CODE 128 ▌▌▌
- *   ═════════════════
- *   상품명 (줄바꿈)      12개
- *   ─────────────────
- *   상품명              3개
- *   ═════════════════
- *   2종              총 15개
+ *   ▌▌▌ 외부 발주번호 (CODE 128) ▌▌▌
+ *            148360051
+ *   ─────────────────────────────
+ *   상품명 (줄바꿈)            12개
  *
- * 상품은 이름과 수량만 적는다 (바코드 없음). 좌표는 8 dots/mm 기준 — renderLabel.js 참고.
+ * 상품은 이름과 수량만 적는다 (상품 바코드 없음). 정해진 높이(pageDots)에 딱 맞춘다:
+ * 상품명이 잘리지 않는 가장 큰 글자를 먼저 찾고, 없으면 상품명 뒤를 자른다. 남는 자리는 막대를 키운다.
+ * 좌표는 8 dots/mm 기준 — renderLabel.js 참고.
  */
 import {
-  PAD_X, PAD_TOP, PAD_BOTTOM, SANS, MONO, font, fitText, wrapText, drawBars, rasterize, clampWidthDots,
+  PAD_X, SANS, MONO, font, wrapText, drawBars, measureHeight, rasterizeFixed, clampWidthDots,
 } from './renderLabel.js';
 import { planSymbol } from './barcodeSymbol.js';
+import { MIN_BAR_HEIGHT_DOTS, MAX_BAR_HEIGHT_DOTS } from './renderBarcodeLabel.js';
+import { contentTop } from './labelPaper.js';
 import { DOTS_PER_MM } from '../printer/bitmap.js';
 
-const NAME_LINE = 32;
-const NAME_MAX_LINES = 4;
+const PAGE_PAD = 8;   // 스티커 모서리가 둥글어 끝까지 붙이지 않는다
 
-function paint(ctx, { poNo, products }, symbol, W) {
-  const right = W - PAD_X;
+/** 시도 순서. whole = 상품명이 다 들어갈 때만 쓴다 */
+const STEPS = [
+  ...[1, 0.9, 0.8, 0.7].map(scale => ({ scale, lines: 4, whole: true })),
+  ...[0.8, 0.7].map(scale => ({ scale, lines: 3 })),
+  ...[0.8, 0.7].map(scale => ({ scale, lines: 2 })),
+  ...[0.7, 0.6, 0.5].map(scale => ({ scale, lines: 1 })),
+];
+
+/** 그리고 끝난 y 를 돌려준다. 상품명이 다 들어가야 하는데 잘리면 Infinity */
+function paint(ctx, { poNo, name, qty }, symbol, W, { scale, lines: maxLines, whole }, top = 0) {
+  const s = (base, min) => Math.max(min, Math.round(base * scale));
   const CW = W - PAD_X * 2;
-  const rule = (y, h) => ctx.fillRect(PAD_X, y, CW, h);
+  const gap = s(8, 5);
   ctx.fillStyle = '#000';
   ctx.textBaseline = 'middle';
-  let y = PAD_TOP;
+  let y = top + PAGE_PAD;
 
-  ctx.textAlign = 'center';
-  ctx.font = font(22, SANS, 600);
-  ctx.fillText('외부 발주번호', W / 2, y + 14);
-  y += 32;
-  let px = 52;
-  ctx.font = font(px, MONO);
-  while (px > 20 && ctx.measureText(poNo).width > CW) { px -= 2; ctx.font = font(px, MONO); }
-  ctx.fillText(fitText(ctx, poNo, CW), W / 2, y + px / 2);
-  y += px + 12;
   drawBars(ctx, symbol.bits, (W - symbol.widthDots) / 2, y, symbol.moduleDots, symbol.heightDots);
-  y += symbol.heightDots + 16;
-  rule(y, 4);
-  y += 4;
+  y += symbol.heightDots + 4;
 
-  products.forEach((p, i) => {
-    if (i > 0) rule(y, 1);
-    y += 12;
-    const qty = `${p.qty}개`;
-    ctx.font = font(34);
-    const qtyWidth = ctx.measureText(qty).width;
-    ctx.textAlign = 'right';
-    ctx.fillText(qty, right, y + NAME_LINE / 2);
-    ctx.textAlign = 'left';
-    ctx.font = font(24, SANS, 600);
-    for (const line of wrapText(ctx, p.name, CW - qtyWidth - 14, NAME_MAX_LINES)) {
-      ctx.fillText(line, PAD_X, y + NAME_LINE / 2);
-      y += NAME_LINE;
-    }
-    y += 12;
-  });
+  let poPx = s(36, 20);
+  ctx.textAlign = 'center';
+  ctx.font = font(poPx, MONO);
+  while (poPx > 16 && ctx.measureText(poNo).width > CW) { poPx -= 2; ctx.font = font(poPx, MONO); }
+  ctx.fillText(poNo, W / 2, y + poPx / 2);
+  y += poPx + gap;
+  ctx.fillRect(PAD_X, y, CW, 2);
+  y += 2 + gap;
 
-  rule(y, 4);
-  y += 14;
-  ctx.font = font(26);
+  const qtyPx = s(46, 28);
+  const qtyText = `${qty}개`;
+  ctx.font = font(qtyPx);
+  const nameWidth = CW - ctx.measureText(qtyText).width - 14;
+  const line = s(31, 22);
+  ctx.font = font(s(26, 18), SANS, 700);
+  const lines = wrapText(ctx, name, nameWidth, maxLines);
+  if (whole && lines[lines.length - 1]?.endsWith('…')) return Infinity;
+  const block = Math.max(lines.length * line, qtyPx);
   ctx.textAlign = 'left';
-  ctx.fillText(`${products.length}종`, PAD_X, y + 16);
+  lines.forEach((l, i) => ctx.fillText(l, PAD_X, y + (block - lines.length * line) / 2 + line * (i + 0.5)));
   ctx.textAlign = 'right';
-  ctx.fillText(`총 ${products.reduce((s, p) => s + p.qty, 0)}개`, right, y + 16);
-  return Math.ceil(y + 32 + PAD_BOTTOM);
+  ctx.font = font(qtyPx);
+  ctx.fillText(qtyText, W - PAD_X, y + block / 2);
+  return Math.ceil(y + block + PAGE_PAD);
 }
 
 /**
- * @param {{ poNo: string, products: { name: string, qty: number }[] }} data
- * @returns null | { error } | { bitmap, lengthMm, widthMm, warning? }
+ * @param {{ poNo: string, name: string, qty: number }} data
+ * @param {object} opts  PrintPanel 의 render 인자와 같다 (모두 8 dots/mm 기준)
+ * @returns { error } | { bitmap, lengthMm, widthMm, warning? }
  */
-export function renderInboundLabel(data, { widthDots, dotsPerMm = DOTS_PER_MM } = {}) {
-  if (!data.poNo || data.products.length === 0) return null;
+export function renderInboundLabel(data, { widthDots, pageDots, pageTopDots = 0, dotsPerMm = DOTS_PER_MM }) {
   const W = clampWidthDots(widthDots);
-  const symbol = planSymbol(data.poNo, 'code128', W, { dotsPerMm });
+  const H = Math.round(pageDots);
+  const scale = dotsPerMm / DOTS_PER_MM;
+  const symbol = planSymbol(data.poNo, 'code128', W, { barHeightDots: MIN_BAR_HEIGHT_DOTS, dotsPerMm });
+  if (!symbol) return { error: '외부 발주번호가 없습니다' };
   if (symbol.error) return { error: symbol.error };
-  const out = rasterize(W, ctx => paint(ctx, data, symbol, W), dotsPerMm / DOTS_PER_MM);
-  return symbol.warning ? { ...out, warning: symbol.warning } : out;
+
+  for (const step of STEPS) {
+    let height = measureHeight(W, ctx => paint(ctx, data, symbol, W, step), scale);
+    if (height > H) continue;
+    const grow = Math.min(H - height, MAX_BAR_HEIGHT_DOTS - symbol.heightDots);
+    symbol.heightDots += grow;
+    height += grow;
+    const out = rasterizeFixed(W, H, ctx => paint(ctx, data, symbol, W, step, contentTop(H, pageTopDots, height)), scale);
+    return symbol.warning ? { ...out, warning: symbol.warning } : out;
+  }
+  return { error: '내용이 스티커 한 장에 다 들어가지 않습니다. 스티커 높이·위 여백 설정을 확인해 주세요.' };
 }
