@@ -4,7 +4,7 @@
  *   ▌▌▌ 외부 발주번호 (CODE 128) ▌▌▌
  *            148360051
  *   ─────────────────────────────
- *   상품명 (줄바꿈)            12개
+ *   상품명 (줄바꿈)            12EA
  *
  * 상품은 이름과 수량만 적는다 (상품 바코드 없음). 정해진 높이(pageDots)에 딱 맞춘다:
  * 상품명이 잘리지 않는 가장 큰 글자를 먼저 찾고, 없으면 상품명 뒤를 자른다. 남는 자리는 막대를 키운다.
@@ -50,7 +50,7 @@ function paint(ctx, { poNo, name, qty }, symbol, W, { scale, lines: maxLines, wh
   y += 2 + gap;
 
   const qtyPx = s(46, 28);
-  const qtyText = `${qty}개`;
+  const qtyText = `${qty}EA`;
   ctx.font = font(qtyPx);
   const nameWidth = CW - ctx.measureText(qtyText).width - 14;
   const line = s(31, 22);

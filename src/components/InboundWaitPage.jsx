@@ -296,7 +296,7 @@ export default function InboundWaitPage({ user, active }) {
         {/* 고른 상품 + 수량 */}
         {picked.length > 0 && (
           <div>
-            <p className="text-xs font-medium text-slate-600 mb-1.5">입고 대기 {picked.length}종 · 총 {total}개</p>
+            <p className="text-xs font-medium text-slate-600 mb-1.5">입고 대기 {picked.length}종 · 총 {total}EA</p>
             <ul className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100" aria-label="입고 대기 상품">
               {picked.map(p => {
                 const item = itemOf.get(p.key);
@@ -307,7 +307,7 @@ export default function InboundWaitPage({ user, active }) {
                       <p className="text-sm text-slate-800">{item.product_name || '(상품명 없음)'}</p>
                       <p className="flex flex-wrap gap-x-3"><Barcode value={item.barcode} /><QtyLine item={item} /></p>
                       {(parseInt(p.qty, 10) || 0) > remain && (
-                        <p className="text-xs text-amber-700 mt-0.5">남은 수량 {remain}개보다 많습니다</p>
+                        <p className="text-xs text-amber-700 mt-0.5">남은 수량 {remain}EA보다 많습니다</p>
                       )}
                     </div>
                     <label className="flex items-center gap-1 text-xs text-slate-500 flex-shrink-0">
@@ -324,7 +324,7 @@ export default function InboundWaitPage({ user, active }) {
                         className="w-20 border border-slate-200 rounded-lg px-2 py-2 text-sm text-center text-slate-800
                                    focus:outline-none focus:ring-2 focus:ring-blue-400"
                       />
-                      개
+                      EA
                     </label>
                     <button
                       onClick={() => setPicked(prev => prev.filter(x => x.key !== p.key))}

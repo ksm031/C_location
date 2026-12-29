@@ -57,7 +57,7 @@ export default function InboundWaitList({ entries, error, onRetry, onPrint, onRe
                   <span className="text-slate-600 min-w-0">
                     {p.name || p.barcode} <span className="font-mono text-xs text-slate-400">…{p.barcode.slice(-3)}</span>
                   </span>
-                  <span className="font-bold text-slate-800 flex-shrink-0">{p.qty}개</span>
+                  <span className="font-bold text-slate-800 flex-shrink-0">{p.qty}EA</span>
                 </li>
               ))}
             </ul>
