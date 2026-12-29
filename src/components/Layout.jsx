@@ -4,6 +4,8 @@ import { parseText } from '../lib/parser';
 import { clearImgCache } from '../lib/imageUtils';
 import { localDateKey, memoKeyOf } from '../lib/utils';
 import { notify } from '../lib/toast';
+import { isOwner } from '../lib/access';
+import { INBOUND_KEY_PREFIX } from '../lib/inboundWait';
 import ToastHost from './ToastHost';
 
 /** 배포 빌드 시각 "MM.DD HH:mm" (vite define 으로 주입) */
@@ -17,6 +19,7 @@ import DetailPanel from './DetailPanel';
 import PasteModal from './PasteModal';
 import StockCheckModal from './StockCheckModal';
 import MemoModal from './MemoModal';
+import InboundWaitPage from './InboundWaitPage';
 import ErrorBoundary from './ErrorBoundary';
 
 // 바코드 인쇄 탭은 프린터 코드를 끌고 오므로 처음 열 때 불러온다
@@ -26,6 +29,7 @@ const BarcodePrintPage = lazy(() => import('./BarcodePrintPage'));
 const VIEWS = [
   { id: 'list',    label: '목록' },
   { id: 'barcode', label: '바코드 인쇄' },
+  { id: 'inbound', label: '입고 대기', ownerOnly: true },
 ];
 
 export default function Layout({ user, onLogout }) {
@@ -37,7 +41,7 @@ export default function Layout({ user, onLogout }) {
   const [pendingOpen, setPendingOpen] = useState(null); // 확장의 '진행 상황 열기' 보류 요청
   const [showMemo, setShowMemo]   = useState(false);
   const [showStock, setShowStock] = useState(false); // 재고조사 등록 모달
-  const [view, setView]           = useState('list'); // 'list' | 'barcode' (위쪽 탭)
+  const [view, setView]           = useState('list'); // 'list' | 'barcode' | 'inbound' (위쪽 탭)
   const [barcodeOpened, setBarcodeOpened] = useState(false); // 한 번 열면 입력값이 남게 계속 둔다
   const [loadingInit, setLoadingInit] = useState(true);
   const [search, setSearch]         = useState('');   // 사이드바 검색어
@@ -193,6 +197,7 @@ export default function Layout({ user, onLogout }) {
             sb.from('tote_memos').delete().not('tote_id', 'is', null),
             sb.from('memos').delete().not('id', 'is', null),
             sb.from('product_images').delete().not('barcode', 'is', null),
+            sb.from('app_settings').delete().like('key', `${INBOUND_KEY_PREFIX}%`),   // 입고 대기 목록
           ]);
           const failed = results.filter(r => r.error);
 
@@ -419,7 +424,7 @@ export default function Layout({ user, onLogout }) {
 
       {/* ── 탭 ── */}
       <nav className="flex bg-white border-b border-slate-200 flex-shrink-0 px-2 md:px-4" aria-label="화면 선택">
-        {VIEWS.map(v => (
+        {VIEWS.filter(v => !v.ownerOnly || isOwner(user)).map(v => (
           <button
             key={v.id}
             onClick={() => { setView(v.id); if (v.id === 'barcode') setBarcodeOpened(true); }}
@@ -440,6 +445,15 @@ export default function Layout({ user, onLogout }) {
             <Suspense fallback={<p className="p-6 text-center text-sm text-slate-400">불러오는 중...</p>}>
               <BarcodePrintPage />
             </Suspense>
+          </ErrorBoundary>
+        </div>
+      )}
+
+      {/* ── 입고 대기 탭 (지정 사용자 전용) — 탭을 옮겨도 입력값이 남게 숨기기만 한다 ── */}
+      {isOwner(user) && (
+        <div className={view === 'inbound' ? 'flex flex-1 min-h-0 flex-col' : 'hidden'}>
+          <ErrorBoundary>
+            <InboundWaitPage user={user} active={view === 'inbound'} />
           </ErrorBoundary>
         </div>
       )}

@@ -1,8 +1,8 @@
 import { checkOutcome } from './utils.js';
+import { isOwner } from './access.js';
 
-/** 이 기능을 쓸 수 있는 사용자 (닉네임 기준) */
-const SHORTAGE_COPY_USERS = ['김승민'];
-export const canCopyShortage = (user) => SHORTAGE_COPY_USERS.includes(user?.nickname);
+/** 이 기능을 쓸 수 있는 사용자인지 */
+export const canCopyShortage = isOwner;
 
 /**
  * 근무일이 바뀌는 시각.
