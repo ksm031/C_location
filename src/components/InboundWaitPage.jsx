@@ -19,6 +19,30 @@ const QtyLine = ({ item }) => (
   </span>
 );
 
+/** 눌러서 담는 상품 한 줄. 이미 담은 상품은 자리를 지킨 채 눌리지 않는다 (목록이 밀려 잘못 누르지 않게) */
+const PickRow = ({ item, picked, onPick }) => {
+  const remain = defaultInboundQty(item);
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => onPick(item)}
+        disabled={picked}
+        className="w-full flex items-center gap-3 text-left bg-white border border-slate-200 hover:border-blue-400 disabled:bg-slate-50 disabled:border-slate-200 rounded-lg px-3 py-2 transition-colors"
+      >
+        <span className="flex-1 min-w-0">
+          <Barcode value={item.barcode} />
+          <span className="block text-xs text-slate-500">{item.product_name || '(상품명 없음)'}</span>
+          <QtyLine item={item} />
+        </span>
+        <span className={`flex-shrink-0 text-sm font-bold ${picked ? 'text-emerald-600' : remain > 0 ? 'text-slate-800' : 'text-slate-300'}`}>
+          {picked ? '✓ 담음' : `${remain}EA`}
+        </span>
+      </button>
+    </li>
+  );
+};
+
 /**
  * 입고 대기 — 발주 내역 상세를 붙여넣고, 입고 잡을 상품과 수량을 골라 대기 목록에 쌓는다.
  * 라벨은 목록의 건마다 뽑는다.
@@ -35,6 +59,7 @@ export default function InboundWaitPage({ user, active }) {
   const [entries, setEntries]       = useState(null);   // 쌓아 둔 목록 (null = 아직 못 불러옴)
   const [listError, setListError]   = useState(false);
   const [saving, setSaving]         = useState(false);
+  const [showDone, setShowDone]     = useState(false);  // 남은 수량이 없는 상품도 나열할지
   const queryRef = useRef(null);
 
   const refresh = useCallback(async () => {
@@ -112,7 +137,7 @@ export default function InboundWaitPage({ user, active }) {
 
   const reset = () => {
     setText(''); setData(null); setParseError(false);
-    setQuery(''); setCandidates([]); setNote(null); setPicked([]);
+    setQuery(''); setCandidates([]); setNote(null); setPicked([]); setShowDone(false);
   };
 
   const add = (item) => {
@@ -120,7 +145,6 @@ export default function InboundWaitPage({ user, active }) {
       ? prev
       : [...prev, { key: item.key, qty: String(defaultInboundQty(item)) }]);
     setQuery(''); setCandidates([]); setNote(null);
-    queryRef.current?.focus();
   };
 
   const search = (raw) => {
@@ -138,6 +162,7 @@ export default function InboundWaitPage({ user, active }) {
       setNote('이미 고른 상품입니다');
     } else {
       add(hits[0]);
+      queryRef.current?.focus();   // 이어서 다음 바코드를 넣게. (목록을 눌러 담을 때는 휴대폰 자판이 뜨므로 하지 않는다)
     }
   };
 
@@ -191,6 +216,9 @@ export default function InboundWaitPage({ user, active }) {
   const entry = po && { po_no: po.po_no, ext_po_no: po.ext_po_no, vendor: po.vendor, products: printable };
   const canSave = Boolean(po) && printable.length > 0 && !saving;
   const already = po && (entries ?? []).some(e => e.po_no === po.po_no);
+  const isPicked = (item) => picked.some(p => p.key === item.key);
+  const available = items.filter(i => defaultInboundQty(i) > 0);
+  const doneCount = items.length - available.length;
   const total = picked.reduce((s, p) => s + (parseInt(p.qty, 10) || 0), 0);
 
   return (
@@ -274,23 +302,30 @@ export default function InboundWaitPage({ user, active }) {
           <div className="border border-blue-200 bg-blue-50/50 rounded-xl p-3">
             <p className="text-xs font-medium text-blue-800 mb-2">일치하는 상품이 {candidates.length}개입니다. 상품을 고르세요.</p>
             <ul className="space-y-1.5" aria-label="상품 후보">
-              {candidates.map(c => {
-                const already = picked.some(p => p.key === c.key);
-                return (
-                  <li key={c.key}>
-                    <button
-                      onClick={() => add(c)}
-                      disabled={already}
-                      className="w-full text-left bg-white border border-slate-200 hover:border-blue-400 disabled:opacity-50 rounded-lg px-3 py-2 transition-colors"
-                    >
-                      <Barcode value={c.barcode} />
-                      <span className="block text-xs text-slate-500">{c.product_name || '(상품명 없음)'}{already && ' (고름)'}</span>
-                      <QtyLine item={c} />
-                    </button>
-                  </li>
-                );
-              })}
+              {candidates.map(c => <PickRow key={c.key} item={c} picked={isPicked(c)} onPick={add} />)}
             </ul>
+          </div>
+        )}
+
+        {/* 눌러서 담는 목록. 후보를 고르는 중에는 같은 상품이 두 번 보이지 않게 숨긴다 */}
+        {candidates.length === 0 && (
+          <div>
+            <div className="flex items-baseline justify-between gap-3 mb-1.5">
+              <p className="text-xs font-medium text-slate-600">
+                {available.length > 0 ? `입고할 수 있는 상품 ${available.length}종 — 누르면 담깁니다` : '입고할 수량이 남은 상품이 없습니다'}
+              </p>
+              {doneCount > 0 && (
+                <button type="button" onClick={() => setShowDone(v => !v)} className="flex-shrink-0 text-xs text-slate-500 hover:text-slate-700 underline">
+                  {showDone ? '남은 수량 없는 상품 숨기기' : `남은 수량 없는 ${doneCount}종도 보기`}
+                </button>
+              )}
+            </div>
+            {(available.length > 0 || showDone) && (
+              <ul className="space-y-1.5 max-h-80 overflow-y-auto" aria-label="입고할 수 있는 상품">
+                {(showDone ? [...available, ...items.filter(i => defaultInboundQty(i) === 0)] : available)
+                  .map(i => <PickRow key={i.key} item={i} picked={isPicked(i)} onPick={add} />)}
+              </ul>
+            )}
           </div>
         )}
 
