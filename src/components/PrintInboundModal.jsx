@@ -7,10 +7,10 @@ export default function PrintInboundModal({ data, onClose }) {
   const [shown, setShown] = useState(0);   // 미리보기로 보는 상품
   const jobs = useMemo(() => data.products.map((p, i) => ({
     key: i,
-    title: p.name,
+    title: p.barcode,
     copies: 1,
     render: (widthDots, pageDots, pageTopDots, dotsPerMm) =>
-      renderInboundLabel({ poNo: data.poNo, name: p.name, qty: p.qty }, { widthDots, pageDots, pageTopDots, dotsPerMm }),
+      renderInboundLabel({ poNo: data.poNo, barcode: p.barcode, name: p.name, qty: p.qty }, { widthDots, pageDots, pageTopDots, dotsPerMm }),
   })), [data]);
 
   return (

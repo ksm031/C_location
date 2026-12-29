@@ -4,10 +4,11 @@
  *   ▌▌▌ 외부 발주번호 (CODE 128) ▌▌▌
  *            148360051
  *   ─────────────────────────────
- *   상품명 (줄바꿈)            12EA
+ *   R205748800001                  ← 상품 바코드 (글자만). 이름보다 중요해서 크게, 절대 자르지 않는다
+ *   상품명 (작게, 줄바꿈)      12EA
  *
- * 상품은 이름과 수량만 적는다 (상품 바코드 없음). 정해진 높이(pageDots)에 딱 맞춘다:
- * 상품명이 잘리지 않는 가장 큰 글자를 먼저 찾고, 없으면 상품명 뒤를 자른다. 남는 자리는 막대를 키운다.
+ * 정해진 높이(pageDots)에 딱 맞춘다: 모자라면 상품명부터 줄이고 자른다. 그래도 모자라면(위 여백을 두는 프린터)
+ * 수량을 상품 바코드 옆으로 올린다. 남는 자리는 막대를 키운다.
  * 좌표는 8 dots/mm 기준 — renderLabel.js 참고.
  */
 import {
@@ -20,16 +21,25 @@ import { DOTS_PER_MM } from '../printer/bitmap.js';
 
 const PAGE_PAD = 8;   // 스티커 모서리가 둥글어 끝까지 붙이지 않는다
 
-/** 시도 순서. whole = 상품명이 다 들어갈 때만 쓴다 */
+/** 시도 순서. whole = 상품명이 다 들어갈 때만 쓴다 · compact = 수량을 상품 바코드와 같은 줄에 */
 const STEPS = [
-  ...[1, 0.9, 0.8, 0.7].map(scale => ({ scale, lines: 4, whole: true })),
-  ...[0.8, 0.7].map(scale => ({ scale, lines: 3 })),
-  ...[0.8, 0.7].map(scale => ({ scale, lines: 2 })),
-  ...[0.7, 0.6, 0.5].map(scale => ({ scale, lines: 1 })),
+  ...[1, 0.9, 0.8].map(scale => ({ scale, lines: 3, whole: true })),
+  ...[0.9, 0.8].map(scale => ({ scale, lines: 2 })),
+  ...[0.8, 0.7].map(scale => ({ scale, lines: 1 })),
+  ...[0.8, 0.7, 0.6, 0.5].map(scale => ({ scale, lines: 1, compact: true })),
 ];
 
-/** 그리고 끝난 y 를 돌려준다. 상품명이 다 들어가야 하는데 잘리면 Infinity */
-function paint(ctx, { poNo, name, qty }, symbol, W, { scale, lines: maxLines, whole }, top = 0) {
+/** 폭에 들어가는 가장 큰 글자 크기를 골라 ctx.font 에 건다. min 으로도 넘치면 null */
+function fitMono(ctx, text, width, max, min) {
+  for (let px = max; px >= min; px--) {
+    ctx.font = font(px, MONO);
+    if (ctx.measureText(text).width <= width) return px;
+  }
+  return null;
+}
+
+/** 그리고 끝난 y 를 돌려준다. 이 단계로는 담을 수 없으면 Infinity */
+function paint(ctx, { poNo, barcode, name, qty }, symbol, W, { scale, lines: maxLines, whole, compact }, top = 0) {
   const s = (base, min) => Math.max(min, Math.round(base * scale));
   const CW = W - PAD_X * 2;
   const gap = s(8, 5);
@@ -40,10 +50,9 @@ function paint(ctx, { poNo, name, qty }, symbol, W, { scale, lines: maxLines, wh
   drawBars(ctx, symbol.bits, (W - symbol.widthDots) / 2, y, symbol.moduleDots, symbol.heightDots);
   y += symbol.heightDots + 4;
 
-  let poPx = s(36, 20);
+  const poPx = fitMono(ctx, poNo, CW, s(32, 20), 14);
+  if (!poPx) return Infinity;
   ctx.textAlign = 'center';
-  ctx.font = font(poPx, MONO);
-  while (poPx > 16 && ctx.measureText(poNo).width > CW) { poPx -= 2; ctx.font = font(poPx, MONO); }
   ctx.fillText(poNo, W / 2, y + poPx / 2);
   y += poPx + gap;
   ctx.fillRect(PAD_X, y, CW, 2);
@@ -52,22 +61,34 @@ function paint(ctx, { poNo, name, qty }, symbol, W, { scale, lines: maxLines, wh
   const qtyPx = s(46, 28);
   const qtyText = `${qty}EA`;
   ctx.font = font(qtyPx);
-  const nameWidth = CW - ctx.measureText(qtyText).width - 14;
-  const line = s(31, 22);
-  ctx.font = font(s(26, 18), SANS, 700);
-  const lines = wrapText(ctx, name, nameWidth, maxLines);
-  if (whole && lines[lines.length - 1]?.endsWith('…')) return Infinity;
-  const block = Math.max(lines.length * line, qtyPx);
+  const besideQty = CW - ctx.measureText(qtyText).width - 14;
+  const drawQty = (mid) => {
+    ctx.textAlign = 'right';
+    ctx.font = font(qtyPx);
+    ctx.fillText(qtyText, W - PAD_X, mid);
+    ctx.textAlign = 'left';
+  };
+
+  const codePx = fitMono(ctx, barcode, compact ? besideQty : CW, s(46, 28), 14);
+  if (!codePx) return Infinity;
+  const codeRow = compact ? qtyPx : codePx;
   ctx.textAlign = 'left';
+  ctx.fillText(barcode, PAD_X, y + codeRow / 2);
+  if (compact) drawQty(y + codeRow / 2);
+  y += codeRow + (compact ? 0 : 6);
+
+  const line = s(27, 20);
+  ctx.font = font(s(22, 17), SANS, 600);
+  const lines = name ? wrapText(ctx, name, compact ? CW : besideQty, maxLines) : [];
+  if (whole && lines[lines.length - 1]?.endsWith('…')) return Infinity;
+  const block = compact ? lines.length * line : Math.max(lines.length * line, qtyPx);
   lines.forEach((l, i) => ctx.fillText(l, PAD_X, y + (block - lines.length * line) / 2 + line * (i + 0.5)));
-  ctx.textAlign = 'right';
-  ctx.font = font(qtyPx);
-  ctx.fillText(qtyText, W - PAD_X, y + block / 2);
+  if (!compact) drawQty(y + block / 2);
   return Math.ceil(y + block + PAGE_PAD);
 }
 
 /**
- * @param {{ poNo: string, name: string, qty: number }} data
+ * @param {{ poNo: string, barcode: string, name: string, qty: number }} data
  * @param {object} opts  PrintPanel 의 render 인자와 같다 (모두 8 dots/mm 기준)
  * @returns { error } | { bitmap, lengthMm, widthMm, warning? }
  */

@@ -54,8 +54,9 @@ export default function InboundWaitList({ entries, error, onRetry, onPrint, onRe
             <ul className="mt-2 pt-2 border-t border-slate-100 space-y-1">
               {e.products.map((p, i) => (
                 <li key={i} className="flex justify-between gap-3 text-sm">
-                  <span className="text-slate-600 min-w-0">
-                    {p.name || p.barcode} <span className="font-mono text-xs text-slate-400">…{p.barcode.slice(-3)}</span>
+                  <span className="min-w-0">
+                    <span className="block font-mono font-bold text-slate-800 break-all">{p.barcode}</span>
+                    <span className="block text-xs text-slate-500">{p.name}</span>
                   </span>
                   <span className="font-bold text-slate-800 flex-shrink-0">{p.qty}EA</span>
                 </li>

@@ -8,8 +8,8 @@ import InboundWaitList from './InboundWaitList';
 const PrintInboundModal = lazy(() => import('./PrintInboundModal'));
 
 const Barcode = ({ value }) => (
-  <span className="font-mono text-xs text-slate-500">
-    {value.slice(0, -3)}<span className="font-bold text-slate-800">{value.slice(-3)}</span>
+  <span className="block font-mono text-base font-bold text-slate-800 break-all">
+    {value.slice(0, -3)}<span className="text-blue-700">{value.slice(-3)}</span>
   </span>
 );
 
@@ -52,7 +52,7 @@ export default function InboundWaitPage({ user, active }) {
 
   const print = (e) => setPrintData({
     poNo: e.ext_po_no,
-    products: e.products.map(p => ({ name: p.name || p.barcode, qty: p.qty })),
+    products: e.products,
   });
 
   const save = async (entry, andPrint) => {
@@ -283,8 +283,9 @@ export default function InboundWaitPage({ user, active }) {
                       disabled={already}
                       className="w-full text-left bg-white border border-slate-200 hover:border-blue-400 disabled:opacity-50 rounded-lg px-3 py-2 transition-colors"
                     >
-                      <span className="block text-sm text-slate-800">{c.product_name || '(상품명 없음)'}{already && ' (고름)'}</span>
-                      <span className="flex flex-wrap gap-x-3"><Barcode value={c.barcode} /><QtyLine item={c} /></span>
+                      <Barcode value={c.barcode} />
+                      <span className="block text-xs text-slate-500">{c.product_name || '(상품명 없음)'}{already && ' (고름)'}</span>
+                      <QtyLine item={c} />
                     </button>
                   </li>
                 );
@@ -304,8 +305,9 @@ export default function InboundWaitPage({ user, active }) {
                 return (
                   <li key={p.key} className="flex items-center gap-3 px-4 py-3">
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm text-slate-800">{item.product_name || '(상품명 없음)'}</p>
-                      <p className="flex flex-wrap gap-x-3"><Barcode value={item.barcode} /><QtyLine item={item} /></p>
+                      <Barcode value={item.barcode} />
+                      <p className="text-xs text-slate-500">{item.product_name || '(상품명 없음)'}</p>
+                      <QtyLine item={item} />
                       {(parseInt(p.qty, 10) || 0) > remain && (
                         <p className="text-xs text-amber-700 mt-0.5">남은 수량 {remain}EA보다 많습니다</p>
                       )}
