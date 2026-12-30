@@ -62,8 +62,9 @@ export function matchTexts(match, productCount) {
  * @param {object}  checks               { [location_code]: { result } }
  * @param {object}  opts
  * @param {boolean} opts.onlyUnchecked   아직 확인하지 않은 로케이션만 (기본)
+ * @param {Set<string>} opts.excluded    인쇄할 때 사람이 뺀 로케이션 코드
  */
-export function buildLabelData(analysis, checks = {}, { onlyUnchecked = true } = {}) {
+export function buildLabelData(analysis, checks = {}, { onlyUnchecked = true, excluded = new Set() } = {}) {
   const a = analysis ?? {};
 
   // 찾는 상품: 초과 등록 항목 + 토트에 남은 전산재고, 바코드 기준 중복 제거 (상세 화면과 같은 규칙)
@@ -101,12 +102,15 @@ export function buildLabelData(analysis, checks = {}, { onlyUnchecked = true } =
   const unchecked = allCodes.filter(code => !checks?.[code]);
   const codes = onlyUnchecked ? unchecked : allCodes;
 
-  const locations = codes.map(code => ({ code, short: code.replace(/^66-/, ''), match: matchIn(itemsAt[code], seen) }));
+  const candidates = codes.map(code => ({ code, short: code.replace(/^66-/, ''), match: matchIn(itemsAt[code], seen) }));
+  const locations = candidates.filter(l => !excluded.has(l.code));
 
   return {
     kind:      KIND_LABEL[a.reason] ?? REASON_STYLE[a.reason]?.label ?? '',
     toteId:    a.tote_id ?? null,
     products,
+    candidates,                                                  // 빼기 전의 로케이션 (고르는 화면용)
+    excludedLocations: candidates.length - locations.length,
     locations,                                                   // match = 찾는 상품이 진열된 칸이면 { qty, tails }
     matchedLocations: locations.filter(l => l.match).length,
     totalLocations:     allCodes.length,

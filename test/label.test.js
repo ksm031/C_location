@@ -79,6 +79,17 @@ test('buildLabelData: 기본은 미확인 로케이션만, 끄면 전부', () =>
   assert.equal(buildLabelData(stock, checks, { onlyUnchecked: false }).locations.length, 3);
 });
 
+test('buildLabelData: 사람이 뺀 로케이션은 찍지 않고, 고르는 목록에는 남는다', () => {
+  const checks = { '66-42C7-62-101': { result: 'not_found' } };
+  const excluded = new Set(['66-33C11-65-601', '66-42C7-62-101']);
+  const d = buildLabelData(stock, checks, { excluded });
+  assert.deepEqual(d.locations.map(l => l.code), ['66-42C7-62-201']);
+  assert.deepEqual(d.candidates.map(l => l.code), ['66-33C11-65-601', '66-42C7-62-201']);
+  assert.equal(d.excludedLocations, 1, '이미 확인해서 안 나오는 칸은 뺀 수에 세지 않는다');
+  assert.equal(buildLabelData(stock, checks, { onlyUnchecked: false, excluded }).excludedLocations, 2);
+  assert.equal(buildLabelData(stock, checks).excludedLocations, 0);
+});
+
 test('buildLabelData: 상품은 바코드 기준 중복 제거, 초과 항목의 수량은 qty', () => {
   const d = buildLabelData({
     reason: 'OVERAGE', tote_id: '66-RCRT60-19-421',

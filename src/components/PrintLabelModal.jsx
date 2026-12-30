@@ -3,6 +3,7 @@ import { buildLabelData, MATCH_MARKS, DEFAULT_MATCH_MARK } from '../lib/label/la
 import { renderLabel } from '../lib/label/renderLabel';
 import { BARCODE_TYPES } from '../lib/label/barcodeSymbol';
 import PrintPanel from './PrintPanel';
+import LocationPicker from './LocationPicker';
 
 /** 다음에 열 때도 그대로인 선택. 저장된 값이 목록에 없으면 기본값 */
 function useSavedChoice(key, choices, fallback) {
@@ -46,15 +47,20 @@ function Choice({ label, value, onChange, choices, children }) {
  */
 export default function PrintLabelModal({ analysis, checks, onClose }) {
   const [onlyUnchecked, setOnlyUnchecked] = useState(true);
+  const [excluded, setExcluded] = useState(() => new Set());   // 이번 인쇄에서만 뺀다 (창을 닫으면 잊는다)
   const [matchMark, setMatchMark] = useSavedChoice('ps_label_match_mark', MATCH_MARKS, DEFAULT_MATCH_MARK);
   const [symbol, setSymbol] = useSavedChoice('ps_label_symbol', SYMBOLS, 'qr');
 
   const data = useMemo(
-    () => buildLabelData(analysis, checks, { onlyUnchecked }),
-    [analysis, checks, onlyUnchecked],
+    () => buildLabelData(analysis, checks, { onlyUnchecked, excluded }),
+    [analysis, checks, onlyUnchecked, excluded],
   );
   const hasChecked = data.totalLocations !== data.uncheckedLocations;
-  const render = useCallback((widthDots, _pageDots, _pageTopDots, dotsPerMm) => renderLabel(data, { widthDots, dotsPerMm, matchMark, symbol }), [data, matchMark, symbol]);
+  const nothingLeft = data.excludedLocations > 0 && data.locations.length === 0;
+  const render = useCallback(
+    (widthDots, _pageDots, _pageTopDots, dotsPerMm) => (nothingLeft ? null : renderLabel(data, { widthDots, dotsPerMm, matchMark, symbol })),
+    [data, matchMark, symbol, nothingLeft],
+  );
 
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-3 md:p-4">
@@ -66,6 +72,7 @@ export default function PrintLabelModal({ analysis, checks, onClose }) {
         <PrintPanel
           render={render}
           fileName={`label_${data.products[0]?.barcode ?? 'stock'}`}
+          emptyText="로케이션을 모두 뺐습니다. 하나 이상 넣어 주세요"
           onPrinted={onClose}
           onClose={onClose}
           options={
@@ -85,6 +92,9 @@ export default function PrintLabelModal({ analysis, checks, onClose }) {
               <Choice label="상품 있는 칸" value={matchMark} onChange={setMatchMark} choices={MATCH_MARKS}>
                 {data.matchedLocations === 0 && <span className="text-xs text-slate-400">이 건은 해당 칸 없음</span>}
               </Choice>
+              {data.candidates.length > 0 && (
+                <LocationPicker locations={data.candidates} excluded={excluded} onChange={setExcluded} />
+              )}
             </>
           }
         />

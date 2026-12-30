@@ -292,7 +292,10 @@ function paintProduct(ctx, product, y, bars) {
  * 찾는 상품이 진열된 칸은 markStyle 대로 표시한다: 수량('4개') · 점(●) · 셀 번호 반전 · 표시 안 함.
  */
 function paintLocations(ctx, data, y, markStyle) {
-  const title = data.onlyUnchecked && data.totalLocations !== data.uncheckedLocations
+  // 뺀 곳이 있으면 라벨에도 적는다 — 받은 사람이 이게 전부인 줄 알지 않게
+  const title = data.excludedLocations > 0
+    ? `로케이션 ${data.locations.length}곳 (${data.excludedLocations}곳 제외)`
+    : data.onlyUnchecked && data.totalLocations !== data.uncheckedLocations
     ? `로케이션 미확인 ${data.uncheckedLocations}/${data.totalLocations}`
     : `로케이션 ${data.locations.length}곳`;
   ctx.font = font(24);
